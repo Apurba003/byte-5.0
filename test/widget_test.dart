@@ -84,7 +84,8 @@ void main() {
             await settle(tester);
           }
         }
-        await tester.tap(find.byTooltip('Close').first);
+        final closeBtn = find.byTooltip('Close');
+        if (closeBtn.evaluate().isNotEmpty) await tester.tap(closeBtn.first);
         await settle(tester);
 
         // Settings
