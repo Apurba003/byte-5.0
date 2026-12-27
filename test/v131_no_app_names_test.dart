@@ -37,6 +37,10 @@ void main() {
     'Log in to ', // 1.4.1: "Log in to Amazon Music, Apple Music, …" (Settings → Music apps row)
   ];
   bool loginLabel(String s) => loginLabels.any(s.contains) || s == 'YouTube Music';
+  // 5.0.1 sach label: asal Atmos codec par hi 'Dolby Atmos', aur
+  // online quality ki sach note mein source ka naam (guess nahi).
+  bool honestLabel(String s) =>
+      s == 'Dolby Atmos' || s.startsWith('YouTube \u00b7') || s.contains('YouTube ~256');
 
   test('no other app or vendor name in any on-screen text (log-in / import labels excepted)', () {
     final found = <String>[];
@@ -47,7 +51,7 @@ void main() {
         if (t.startsWith('//') || t.startsWith('import ') || t.startsWith('export ')) continue;
         for (final m in str.allMatches(lines[i])) {
           final s = m.group(1) ?? m.group(2) ?? '';
-          if (technical(s) || loginLabel(s)) continue;
+          if (technical(s) || loginLabel(s) || honestLabel(s)) continue;
           for (final b in banned) {
             if (s.contains(b)) found.add('${f.path}:${i + 1}: $s');
           }

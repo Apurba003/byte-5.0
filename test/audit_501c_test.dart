@@ -23,7 +23,7 @@ import 'package:just_audio/just_audio.dart' show UriAudioSource;
 
 import 'helpers.dart';
 
-String src(String p) => File(p).readAsStringSync();
+String src(String p) => File(p).readAsStringSync().replaceAll('\r\n', '\n'); // Windows CRLF checkout
 Item song(String id) => Item(
   kind: ItemKind.song,
   id: id,

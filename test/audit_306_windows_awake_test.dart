@@ -76,8 +76,8 @@ void main() {
   });
 
   test('handler drives it from playing intent', () {
-    final dart = File('lib/player/byte_handler.dart').readAsStringSync();
-    expect(dart, contains('PlaybackAwake.set(_wantPlaying'));
+    final dart = File('lib/player/byte_handler.dart').readAsStringSync().replaceAll('\r\n', '\n');
+    expect(dart, contains('PlaybackAwake.set(\n      _wantPlaying'), reason: 'tick playing intent se awake chalata hai');
     expect(dart, contains('PlaybackAwake.onResume'));
   });
 }

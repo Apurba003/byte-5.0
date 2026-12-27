@@ -10,10 +10,10 @@ import 'package:flutter_test/flutter_test.dart';
 // 4.0.0 (Apu): Auris jaisi smooth spring animation — original code se,
 // ek central motion system jo poori UI use kare.
 void main() {
-  test('version 5.0.0 hai, pubspec 5.0.0+500', () {
+  test('version 5.0.1 hai, pubspec 5.0.1+501', () {
     expect(Brand.version, '5.0.1');
     expect(Brand.owner, 'Apurba Laskar');
-    expect(File('pubspec.yaml').readAsStringSync(), contains('version: 5.0.0+500'));
+    expect(File('pubspec.yaml').readAsStringSync(), contains('version: 5.0.1+501'));
   });
 
   test('spring curves asli spring jaise hain: bouncy overshoot, gentle nahi', () {

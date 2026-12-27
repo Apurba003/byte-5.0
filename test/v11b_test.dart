@@ -388,9 +388,10 @@ void main() {
       });
       final s = await StreamResolver(InnerTube(net), retryPause: Duration.zero).resolve('abc12345678', AudioQuality.high, probe: false);
       expect(s.client, playerClients.first.name);
-      // 1 hiccup + 1 retry on the first client, then the 2.0.28
-      // highest-quality sweep asks the other 4 clients in parallel
-      expect(playerCalls, 2 + playerClients.length - 1);
+      // 1 hiccup + 1 retry on the first client. 5.0.1: 160 kbps
+      // haath mein ho toh sweep nahi (sweep sirf 160 se neeche) —
+      // 256 ki talaash gaane ki shuruaat ruk-ruk na banaye.
+      expect(playerCalls, 2);
     });
 
     test('an Opus stream cached for Android is not handed to the iPhone player', () async {

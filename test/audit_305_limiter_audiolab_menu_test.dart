@@ -11,7 +11,10 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   test('limiter strong: ceiling -3 dB, ratio 20, config mein', () {
-    final lab = AudioLab()..openForTest({});
+    // 5.0.1 normal clean: kuch on nahi toh limiter bhi nahi (sound
+    // untouched); loudness khud on karte hi strong limiter guard.
+    expect((AudioLab()..openForTest({})).nativeConfig()['limiterOn'], isFalse);
+    final lab = AudioLab()..openForTest({'ldOn': true, 'clean501': true});
     final c = lab.nativeConfig();
     expect(c['limiterOn'], isTrue);
     expect(c['limiterThreshold'], -3.0, reason: 'speaker phatna band, -1 kaafi nahi tha');
@@ -20,7 +23,7 @@ void main() {
   });
 
   test('Linux mpv alimiter limit 0.71 (-3 dB)', () {
-    final lab = AudioLab()..openForTest({});
+    final lab = AudioLab()..openForTest({'ldOn': true, 'clean501': true});
     expect(mpvFilterGraph(lab), contains('alimiter=limit=0.71'));
   });
 

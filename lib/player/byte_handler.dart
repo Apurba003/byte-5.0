@@ -4307,10 +4307,13 @@ class ByteAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   /// nahi lagta).
   bool _automixFetchAllowed(Item it) {
     if (automix!.localPathFor(it) != null) return true;
-    // 5.0.1: bajta gaana duplicate fetch bilkul band — wahi stream
-    // dusri baar kheenchna ruk-ruk ki seedhi wajah tha. Outro
-    // analysis local/downloaded copy par hi milega.
-    if (streamingNow && current.value?.id == it.id) return false;
+    // 5.0.1: bajta gaana duplicate fetch sirf buffer healthy ho tab
+    // (poora buffer ya >=45 s aage) — low buffer par wahi stream
+    // dusri baar kheenchna ruk-ruk ki seedhi wajah tha. Bilkul band
+    // karne se streamed gaane ka outro analysis kabhi milta hi nahi
+    // aur Smart Mix dummy ho jata; fetch rate-cap (8 KB/s) +
+    // policy-pause guard pehle se hai.
+    if (streamingNow && current.value?.id == it.id) return _preloadHealthy;
     // 5.0.1: Automix fetch sirf buffer >=90 s aage ya poora buffer
     // ho tab — 45 s par fetch shuru hokar buffer ko wapas neeche
     // kheench leta tha.

@@ -14,7 +14,7 @@ import 'package:byte/ui/screens/settings_screen.dart' show qualityLabel;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-String src(String p) => File(p).readAsStringSync();
+String src(String p) => File(p).readAsStringSync().replaceAll('\r\n', '\n'); // Windows CRLF checkout
 
 void main() {
   group('clean defaults', () {

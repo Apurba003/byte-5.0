@@ -19,7 +19,7 @@ import 'package:hive_ce/hive.dart';
 
 import 'helpers.dart';
 
-String src(String p) => File(p).readAsStringSync();
+String src(String p) => File(p).readAsStringSync().replaceAll('\r\n', '\n'); // Windows CRLF checkout
 Item song(String id) => Item(kind: ItemKind.song, id: id, title: 'Song $id', artists: const [ArtistRef('A')]);
 
 Future<void> until(bool Function() ok, {String what = 'condition'}) async {
@@ -106,7 +106,7 @@ void main() {
       expect(h, contains('Duration stallTimeout = const Duration(seconds: 10)'));
       expect(h, contains('_downgradeCount < 2')); // dusra downgrade allow
       expect(h, contains('_bufferAheadMs < 90000')); // automix fetch gate
-      expect(h, contains('current.value?.id == it.id) return false')); // current duplicate band
+      expect(h, contains('current.value?.id == it.id) return _preloadHealthy')); // current duplicate sirf buffer healthy par (Mix analysis bhi mile)
       expect(h, contains('_bufferedToEnd || ms - pos < 12000')); // idle preload
       expect(h, contains('webCachedUrl')); // cached catalogue race skip
       expect(h, contains('cancelled: () => decided')); // race loser cancel

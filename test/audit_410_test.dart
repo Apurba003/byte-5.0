@@ -13,10 +13,10 @@ import 'package:flutter_test/flutter_test.dart';
 // continuity), glass blur budget (hilti surface par live blur nahi),
 // seek har frame interpolate, har cheez animated, reduce-motion respect.
 void main() {
-  test('version 5.0.0 hai, pubspec 5.0.0+500, credit Apurba Laskar', () {
+  test('version 5.0.1 hai, pubspec 5.0.1+501, credit Apurba Laskar', () {
     expect(Brand.version, '5.0.1');
     expect(Brand.owner, 'Apurba Laskar');
-    expect(File('pubspec.yaml').readAsStringSync(), contains('version: 5.0.0+500'));
+    expect(File('pubspec.yaml').readAsStringSync(), contains('version: 5.0.1+501'));
   });
 
   testWidgets('spring physics: overshoot, settle, velocity continuity, reduce instant', (t) async {
@@ -232,7 +232,7 @@ void main() {
     final account = read('lib/ui/account_ui.dart');
     expect(account, isNot(contains('6 * a.value')), reason: 'animated full-screen backdrop blur gaya');
     final lyrics = read('lib/ui/lyrics_view.dart');
-    expect(lyrics, contains('d >= 4 ? 0.0'), reason: 'lyrics blur budget');
+    expect(lyrics, contains('d != 2 ? 0.0 : 0.9'), reason: '5.0.1 lyrics blur budget: sirf d=2 line blur');
     final widgets = read('lib/ui/widgets.dart');
     expect(widgets, isNot(contains('kIsWeb ? 0 : 280')), reason: 'artwork web par bhi fade');
     expect(widgets, contains('PressScale(\n          scale: 0.985'), reason: 'song row press spring');
