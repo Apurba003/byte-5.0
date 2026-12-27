@@ -84,6 +84,15 @@ void main() {
             await settle(tester);
           }
         }
+        // Wide (820px): tapping Lyrics enters immersive full-screen lyrics
+        // at once, so the Close arrow folds away. Come back the way a user
+        // does — the minimal controls' Exit full screen button — and only
+        // then is Close on screen again.
+        final exitFull = find.byKey(const ValueKey('lyrics-exit-full'));
+        if (exitFull.evaluate().isNotEmpty) {
+          await tester.tap(exitFull);
+          await settle(tester);
+        }
         final closeBtn = find.byTooltip('Close');
         if (closeBtn.evaluate().isNotEmpty) await tester.tap(closeBtn.first);
         await settle(tester);
