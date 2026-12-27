@@ -26,7 +26,7 @@ import 'web_eq_bridge.dart';
 /// Which Audio Lab controls this device's player really applies.
 @immutable
 class SoundCaps {
-  final bool eq, preamp, reverb, loudness, crossfeed, mono, balance, pitch, keepPitch, surround, spatial;
+  final bool eq, preamp, reverb, loudness, compression, crossfeed, mono, balance, pitch, keepPitch, surround, spatial;
 
   /// "on this phone", "in the browser", … (for "Not available …").
   final String place;
@@ -35,6 +35,7 @@ class SoundCaps {
     this.preamp = false,
     this.reverb = false,
     this.loudness = false,
+    this.compression = false,
     this.crossfeed = false,
     this.mono = false,
     this.balance = false,
@@ -50,6 +51,7 @@ class SoundCaps {
     preamp: true,
     reverb: true,
     loudness: true,
+    compression: true,
     crossfeed: true,
     mono: true,
     balance: true,
@@ -72,6 +74,7 @@ class SoundCaps {
     preamp: true,
     reverb: true,
     loudness: true,
+    compression: true, // Linux mpv acompressor; Windows plain caps mein false
     crossfeed: true,
     mono: true,
     balance: true,
@@ -89,6 +92,7 @@ class SoundCaps {
     bool? preamp,
     bool? reverb,
     bool? loudness,
+    bool? compression,
     bool? crossfeed,
     bool? mono,
     bool? balance,
@@ -101,6 +105,7 @@ class SoundCaps {
     preamp: preamp ?? this.preamp,
     reverb: reverb ?? this.reverb,
     loudness: loudness ?? this.loudness,
+    compression: compression ?? this.compression,
     crossfeed: crossfeed ?? this.crossfeed,
     mono: mono ?? this.mono,
     balance: balance ?? this.balance,
@@ -145,6 +150,7 @@ class SoundCaps {
       other.preamp == preamp &&
       other.reverb == reverb &&
       other.loudness == loudness &&
+      other.compression == compression &&
       other.crossfeed == crossfeed &&
       other.mono == mono &&
       other.balance == balance &&
@@ -154,7 +160,7 @@ class SoundCaps {
       other.spatial == spatial &&
       other.place == place;
   @override
-  int get hashCode => Object.hash(eq, preamp, reverb, loudness, crossfeed, mono, balance, pitch, keepPitch, surround, spatial, place);
+  int get hashCode => Object.hash(eq, preamp, reverb, loudness, compression, crossfeed, mono, balance, pitch, keepPitch, surround, spatial, place);
 }
 
 /// One platform's sound processor.
@@ -215,6 +221,7 @@ class AndroidSoundBackend extends SoundBackend {
           eq: band,
           preamp: band,
           loudness: band,
+          compression: band,
           reverb: c['reverb'] != false,
           mono: stage,
           balance: stage,
@@ -293,7 +300,7 @@ class IosSoundBackend extends SoundBackend {
   @override
   Future<void> apply(AudioLab lab, Map<String, Object?> config) async {
     // AutoEQ/tilt bhi isi tap se jaate hain (EQ off ho tab bhi).
-    // 4.0 loudness bhi: default-on boost+bass tap par, -3 dB limiter
+    // 4.0 loudness bhi: khud on kiya boost+bass tap par, -3 dB limiter
     // guard ke saath (native envelope limiter).
     loudBassGains = [
       for (final f in bands) lab.loudBassDb > 0 ? AudioLab.taperedGain(EqMath.nodeDb(lab.loudBassNode, f), f) : 0.0,
@@ -342,8 +349,10 @@ class IosSoundBackend extends SoundBackend {
 /// Loudness rides the same graph (boost as preamp, capped +8 dB, plus
 /// the proportional bass shelf in the band gains; a limiter compressor
 /// in the graph guards clipping) — but only when the user switched it
-/// on himself: default-on loudness must not route the graph, or iPhone
-/// lock-screen playback would leave the plain element path.
+/// on himself (5.0.1 clean default OFF): untouched sound must not
+/// route the graph, or iPhone lock-screen playback would leave the
+/// plain element path. Compression slider yaha dummy hai (MBC nahi
+/// hai graph mein) — caps.compression false, UI grey + sach note.
 class WebSoundBackend extends SoundBackend {
   static const bands = IosSoundBackend.bands;
   @override
@@ -359,9 +368,9 @@ class WebSoundBackend extends SoundBackend {
   Map<String, Object?>? lastEq;
 
   /// 4.0 Spatial Audio on web: asal WebAudio mid-side matrix + Haas
-  /// delay + halka room (web/index.html). Default Wide graph route
-  /// NAHI karta (iPhone lock-screen plain rahe, loudness wala rule) —
-  /// sirf user ka khud chuna (explicit) mode graph par lagta hai.
+  /// delay + halka room (web/index.html). Clean default Off graph
+  /// route NAHI karta (iPhone lock-screen plain rahe, loudness wala
+  /// rule) — sirf user ka khud chuna (explicit) mode graph par lagta hai.
   static SpatialParams? spatialFor(AudioLab lab) => lab.spatialExplicit && lab.spatialOn ? lab.spatialParams : null;
 
   /// Band gains: EQ curve (when on) + loudness bass shelf (when loudness
@@ -380,7 +389,7 @@ class WebSoundBackend extends SoundBackend {
 
   /// Graph kab route ho: EQ, explicit loudness/spatial, ya user ka khud
   /// chuna AutoEQ/tilt/crossfeed (yeh teeno explicit hi hote hain).
-  /// Default Wide/loudness graph route NAHI karte (lock-screen plain).
+  /// Clean default (loudness/spatial off) graph route NAHI karta (lock-screen plain).
   static bool ownsGraph(AudioLab lab) =>
       lab.eqOn || lab.loudOnExplicit || spatialFor(lab) != null || lab.correctionOn || lab.manualPreampOn || (lab.crossfeedOn && !lab.crossfeedSpeakers);
 

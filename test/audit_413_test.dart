@@ -29,15 +29,15 @@ void main() {
     sv.settings.autoplay = false;
   });
 
-  test('version 5.0.0 hai, pubspec 5.0.0+500, credit Apurba Laskar', () {
-    expect(Brand.version, '5.0.0');
+  test('version 5.0.1 hai, pubspec 5.0.1+501, credit Apurba Laskar', () {
+    expect(Brand.version, '5.0.1');
     expect(Brand.owner, 'Apurba Laskar');
-    expect(src('pubspec.yaml'), contains('version: 5.0.0+500'));
+    expect(src('pubspec.yaml'), contains('version: 5.0.1+501'));
   });
 
   group('noise: default hotness + ceilings', () {
     test('Punchy net <= 7: boost 4.5, bass 2.475, input 4.5', () {
-      final lab = AudioLab()..openForTest({});
+      final lab = AudioLab()..openForTest({})..loudOn = true;
       expect(lab.loudBoost, 4.5);
       expect(lab.loudComp, 0.3);
       expect(lab.loudBassDb, closeTo(2.475, 0.001));
@@ -56,6 +56,7 @@ void main() {
       expect(loudModes[LoudMode.max], (boost: 7.0, comp: 0.45));
       final lab = AudioLab()
         ..openForTest({})
+        ..loudOn = true
         ..loudMode = LoudMode.max;
       expect(lab.loudBassDb, 3.5, reason: 'bass cap 3.5');
       expect(
@@ -124,7 +125,7 @@ void main() {
     });
 
     test('spatial gentler: width 1.18, compDb extra -1, 8D depth 0.52', () {
-      final lab = AudioLab()..openForTest({});
+      final lab = AudioLab()..openForTest({})..spatialMode = SpatialMode.wide;
       final p = lab.spatialParams;
       expect(p.width, closeTo(1.18, 0.01));
       expect(p.compDb, closeTo(-1.78, 0.05));
@@ -154,7 +155,7 @@ void main() {
     });
 
     test('Linux mpv: aecho out 0.7, decay sum cap, alimiter 2ms, crossfeed level_out', () {
-      final lab = AudioLab()..openForTest({});
+      final lab = AudioLab()..openForTest({})..loudOn = true;
       lab.reverbOn = true;
       lab.setRv('mix', 1);
       lab.setRv('wet', 1);
@@ -237,9 +238,9 @@ void main() {
       );
     });
 
-    test('stall timeout 20s > after-rebuffer 12s, buffered advancing par reload nahi', () {
+    test('stall timeout 10s (5.0.1, buffered advancing par timer reset), buffered advancing par reload nahi', () {
       final h = src('lib/player/byte_handler.dart');
-      expect(h, contains('stallTimeout = const Duration(seconds: 20)'));
+      expect(h, contains('stallTimeout = const Duration(seconds: 10)'));
       expect(
         h,
         contains(
@@ -292,7 +293,7 @@ void main() {
 
     test('automix gate + background cap + proxy backpressure wiring', () {
       final h = src('lib/player/byte_handler.dart');
-      expect(h, contains('_bufferAheadMs < 45000'));
+      expect(h, contains('_bufferAheadMs < 90000'), reason: '5.0.1 automix gate 90s');
       expect(
         h,
         contains('bufferedToEnd'),

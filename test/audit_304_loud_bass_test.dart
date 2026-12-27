@@ -16,7 +16,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   test('bass proportional hai: boost badha toh bass badha, cap +3.5, off = 0', () {
-    final lab = AudioLab()..openForTest({});
+    final lab = AudioLab()..openForTest({})..loudOn = true;
     expect(lab.loudBoost, 4.5);
     expect(lab.loudBassDb, closeTo(2.475, 0.001), reason: 'Punchy +4.5 boost -> 55% bass');
     lab.loudBoost = 2;
@@ -30,7 +30,7 @@ void main() {
   });
 
   test('Android native config: band gains mein bass shelf, limiter on', () {
-    final lab = AudioLab()..openForTest({});
+    final lab = AudioLab()..openForTest({})..loudOn = true;
     final c = lab.nativeConfig();
     expect(c['loudBassDb'], closeTo(2.475, 0.001));
     expect(c['limiterOn'], isTrue, reason: 'bass+boost clip na kare');
@@ -48,7 +48,7 @@ void main() {
   });
 
   test('Linux mpv chain: lowshelf compressor/limiter se pehle', () {
-    final lab = AudioLab()..openForTest({});
+    final lab = AudioLab()..openForTest({})..loudOn = true;
     final g = mpvFilterGraph(lab);
     expect(g, contains('lowshelf=f=100'));
     expect(g, contains('g=2.48'));
@@ -63,12 +63,12 @@ void main() {
   test('web: loudness caps on, gains mein bass, preamp mein boost', () async {
     expect(SoundCaps.web.loudness, isTrue);
     expect(SoundCaps.web.skippedIn({'ldOn': true}), isNot(contains('loudness')));
-    // Default-on loudness web par graph route nahi karti (iPhone lock
+    // Clean default OFF web par graph route nahi karti (iPhone lock
     // screen plain rahe); user khud on kare tabhi.
     final lab = AudioLab()..openForTest({});
     final backend = WebSoundBackend();
     await backend.apply(lab, lab.nativeConfig());
-    expect(backend.lastEq, isNull, reason: 'default loudness se web graph nahi khulta');
+    expect(backend.lastEq, isNull, reason: 'clean default se web graph nahi khulta');
     lab.loudOn = true; // explicit
     await backend.apply(lab, lab.nativeConfig());
     expect(backend.lastEq?['enabled'], true);
@@ -109,7 +109,7 @@ void main() {
     });
 
     test('bass value boost ke saath proportional wired, chain nahi jaati', () async {
-      final lab = AudioLab()..openForTest({});
+      final lab = AudioLab()..openForTest({})..loudOn = true;
       await const DesktopSoundBackend().apply(lab, lab.nativeConfig());
       expect(ByteDesktopAudio.usableEffects, '', reason: 'chain Windows par gaana silent karti hai');
       expect(ByteDesktopAudio.loudnessBoostDb, 4.5);

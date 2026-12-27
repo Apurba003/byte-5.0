@@ -414,8 +414,9 @@ class FloatingBar extends StatelessWidget {
                           liquid: true,
                           moving: moving,
                           // 1.4.1: near-solid so the tabs read over any page
+                          // 5.0.1: tint ~91% opaque, peeche blur dikhta nahi — lite.
+                          lite: true,
                           tint: ReadableGlass.navTint(Theme.of(context).brightness == Brightness.dark),
-                          blur: 18,
                           radius: BorderRadius.circular(nav.height / 2),
                           child: Stack(
                             children: [
@@ -453,8 +454,8 @@ class FloatingBar extends StatelessWidget {
                             child: GlassBox(
                               liquid: true,
                               moving: moving,
+                              lite: true, // 5.0.1: navTint near-solid, live blur bekaar
                               tint: ReadableGlass.navTint(Theme.of(context).brightness == Brightness.dark),
-                              blur: 18,
                               radius: BorderRadius.circular(search.height / 2),
                               child: Center(
                                 // Size bar ke spring rect se hi aata hai; alag
@@ -878,7 +879,10 @@ class _MiniPlayerState extends State<MiniPlayer> with SingleTickerProviderStateM
                     SizedBox(width: compact ? 4 : 6),
                   ],
                 ),
-                const Positioned(left: 22, right: 22, bottom: 2, child: _MiniProgress(color: Colors.white)),
+                // 5.0.1: progress har frame badalta hai; apni layer
+                // mein rahe taaki mini player ka glass/artwork uske
+                // saath redraw na ho.
+                const Positioned(left: 22, right: 22, bottom: 2, child: RepaintBoundary(child: _MiniProgress(color: Colors.white))),
               ],
             ),
             ),
@@ -942,7 +946,10 @@ class _MiniGlassState extends State<MiniGlass> {
           moving: widget.moving,
           radius: r,
           tint: tint,
-          blur: 18,
+          // 5.0.1: mini tint 85% opaque — sigma 8 par wahi frosted
+          // look, live blur ka kharcha aadhe se kam (scroll ke neeche
+          // har frame yahi surface mehenga padta tha).
+          blur: 8,
           shadow: false,
           child: DecoratedBox(
             position: DecorationPosition.foreground,

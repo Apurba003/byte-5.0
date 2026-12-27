@@ -20,7 +20,14 @@ class SyncRow {
   final int seq;
   const SyncRow({required this.collection, required this.id, this.payload, required this.updatedAt, this.deleted = false, this.device, this.seq = 0});
 
-  Map<String, Object?> toJson() => {'collection': collection, 'id': id, 'payload': deleted ? null : payload, 'updated_at': updatedAt, 'deleted': deleted, 'device': device};
+  Map<String, Object?> toJson() => {
+    'collection': collection,
+    'id': id,
+    'payload': deleted ? null : payload,
+    'updated_at': updatedAt,
+    'deleted': deleted,
+    'device': device,
+  };
   factory SyncRow.fromJson(Map m) => SyncRow(
     collection: m['collection'] as String,
     id: m['id'] as String,
@@ -59,7 +66,8 @@ class SupabaseSyncBackend implements SyncBackend {
 
   static bool _missing(PostgrestException e) {
     final m = '${e.message} ${e.details ?? ''} ${e.hint ?? ''}'.toLowerCase();
-    return const {'PGRST205', 'PGRST202', '42P01', '42883'}.contains(e.code) || (m.contains('byte_') && (m.contains('could not find') || m.contains('does not exist')));
+    return const {'PGRST205', 'PGRST202', '42P01', '42883'}.contains(e.code) ||
+        (m.contains('byte_') && (m.contains('could not find') || m.contains('does not exist')));
   }
 
   @override
@@ -76,7 +84,12 @@ class SupabaseSyncBackend implements SyncBackend {
   @override
   Future<List<SyncRow>> pull(int afterSeq, {int limit = 500}) async {
     try {
-      final r = await client.from('byte_records').select('collection,id,payload,updated_at,deleted,device,seq').gt('seq', afterSeq).order('seq', ascending: true).limit(limit);
+      final r = await client
+          .from('byte_records')
+          .select('collection,id,payload,updated_at,deleted,device,seq')
+          .gt('seq', afterSeq)
+          .order('seq', ascending: true)
+          .limit(limit);
       return [for (final m in r) SyncRow.fromJson(m)];
     } on PostgrestException catch (e) {
       if (_missing(e)) throw SyncNotReady(e.message);
@@ -118,9 +131,11 @@ class CloudAccount extends ChangeNotifier {
   final SupabaseClient client;
   final FlutterSecureStorage _secure;
   StreamSubscription<AuthState>? _sub;
+
   /// The server connection for sign-in: email links and codes are checked by
   /// the app itself (no browser hand-off), so the plain (implicit) flow.
-  static SupabaseClient makeClient(String url, String key) => SupabaseClient(url, key, authOptions: const AuthClientOptions(authFlowType: AuthFlowType.implicit, autoRefreshToken: false));
+  static SupabaseClient makeClient(String url, String key) =>
+      SupabaseClient(url, key, authOptions: const AuthClientOptions(authFlowType: AuthFlowType.implicit, autoRefreshToken: false));
 
   CloudAccount(this.client, {FlutterSecureStorage? secure}) : _secure = secure ?? const FlutterSecureStorage();
 
@@ -259,7 +274,16 @@ class ConnectCommand {
   final Duration position;
   final bool playing;
   final double? volume;
-  const ConnectCommand(this.action, this.from, this.at, {this.items = const [], this.index = 0, this.position = Duration.zero, this.playing = true, this.volume});
+  const ConnectCommand(
+    this.action,
+    this.from,
+    this.at, {
+    this.items = const [],
+    this.index = 0,
+    this.position = Duration.zero,
+    this.playing = true,
+    this.volume,
+  });
 }
 
 /// Hive values ⇄ JSON (dates kept).
@@ -392,6 +416,26 @@ class CloudSync extends ChangeNotifier {
   /// Har controller ka aakhri apply hua command (ek command ek hi
   /// baar; do controllers ki ghadi alag ho toh ek dusre ko na kaatein).
   final Map<String, int> _lastCmdAtBy = {};
+
+  /// 5.0.1: controller hote hue aaye commands (playback kahin aur
+  /// hai) seen mark nahi hote — defer hote hain. Playback wapas
+  /// yaha aaye (120 s ke andar) toh tab apply honge.
+  final List<ConnectCommand> _deferredCmds = [];
+
+  void _flushDeferredCmds() {
+    if (_deferredCmds.isEmpty || isController) return;
+    final ready = [..._deferredCmds]..sort((a, b) => a.at.compareTo(b.at));
+    _deferredCmds.clear();
+    for (final cmd in ready) {
+      if (clock() - cmd.at > 120000) continue;
+      if (cmd.at <= (_lastCmdAtBy[cmd.from] ?? 0)) continue;
+      _lastCmdAtBy[cmd.from] = cmd.at;
+      try {
+        onConnectCommand?.call(cmd);
+      } catch (_) {}
+    }
+  }
+
   int _lastSentCmdAt = 0;
 
   bool get isController => activeDeviceId.value != null && activeDeviceId.value != deviceId;
@@ -411,12 +455,16 @@ class CloudSync extends ChangeNotifier {
   }
 
   void _publishDevices() {
-    final now = clock();
+    // 5.0.1 stable order: active device pehle, phir naam (phir id
+    // tie-break) — heartbeat ke at se order har 20 s badal jata
+    // tha, list hilti rehti thi.
+    final active = activeDeviceId.value;
     final list = _deviceMap.values.toList()
       ..sort((a, b) {
-        final ao = a.onlineAt(now), bo = b.onlineAt(now);
-        if (ao != bo) return ao ? -1 : 1;
-        return b.at.compareTo(a.at);
+        final aa = a.id == active, ba = b.id == active;
+        if (aa != ba) return aa ? -1 : 1;
+        final byName = a.name.toLowerCase().compareTo(b.name.toLowerCase());
+        return byName != 0 ? byName : a.id.compareTo(b.id);
       });
     devices.value = list;
   }
@@ -452,7 +500,9 @@ class CloudSync extends ChangeNotifier {
     await _setTs('connect', 'active', now);
     await _setPending(_pending..add('connect|active'));
     if (active) _schedule(const Duration(milliseconds: 300));
+    _publishDevices(); // active-first order turant sahi ho
     notifyListeners();
+    if (id == deviceId) _flushDeferredCmds();
   }
 
   /// Controller se active device ko command bhejo. Local playback
@@ -464,7 +514,15 @@ class CloudSync extends ChangeNotifier {
   /// ko bheja command pehle wale ke row mein bhi chala jata tha.
   /// Ab commands list mein order se jaate hain, receiver har ek ko
   /// ek hi baar apply karta hai.
-  Future<void> sendCommand(String target, String action, {List<Item> items = const [], int index = 0, Duration position = Duration.zero, bool playing = true, double? volume}) async {
+  Future<void> sendCommand(
+    String target,
+    String action, {
+    List<Item> items = const [],
+    int index = 0,
+    Duration position = Duration.zero,
+    bool playing = true,
+    double? volume,
+  }) async {
     if (target.isEmpty || target == deviceId) return;
     await open();
     // Ek hi millisecond ke do commands receiver par dedupe se kat
@@ -481,7 +539,13 @@ class CloudSync extends ChangeNotifier {
       final at = list.indexWhere((i) => i.id == wanted.id);
       idx = at >= 0 ? at : items.take(index.clamp(0, items.length)).where((i) => !i.isLocal).length.clamp(0, list.length - 1);
     }
-    final key = 'connectCmd|$target';
+    // 5.0.1 per-from row: har controller ki apni row
+    // (target|from) — pehle ek hi row thi, do controller ek
+    // dusre ke commands overwrite kar dete the. Purana receiver
+    // nayi row ignore karega (id match nahi), naya receiver
+    // purani row bhi samajhta hai.
+    final rowId = '$target|$deviceId';
+    final key = 'connectCmd|$rowId';
     final prev = _meta?.get(key);
     final cmds = <Map>[
       if (prev is Map && prev['cmds'] is List)
@@ -499,8 +563,8 @@ class CloudSync extends ChangeNotifier {
       'volume': volume,
     });
     await _meta?.put(key, {'cmds': cmds.length > 20 ? cmds.sublist(cmds.length - 20) : cmds});
-    await _setTs('connect_cmd', target, now);
-    await _setPending(_pending..add('connect_cmd|$target'));
+    await _setTs('connect_cmd', rowId, now);
+    await _setPending(_pending..add('connect_cmd|$rowId'));
     // Pause/play ka asar controller par turant dikhe (speaker ka
     // confirmation aane mein poll tak lag sakta hai). 'at' wahi rakha
     // hai taaki asli now row reject na ho.
@@ -766,10 +830,7 @@ class CloudSync extends ChangeNotifier {
     try {
       final seq = (_meta?.get('seq') as int?) ?? 0;
       final rows = await b.pull(seq);
-      var applied = false;
-      for (final r in rows) {
-        if (await _apply(r)) applied = true;
-      }
+      final applied = await _applyBatch(rows);
       if (applied) onApplied?.call();
     } catch (_) {
       // offline: agla 5s poll / 1-minute full sync sambhal lega
@@ -829,8 +890,8 @@ class CloudSync extends ChangeNotifier {
       while (true) {
         final rows = await b.pull(seq);
         if (rows.isEmpty) break;
+        if (await _applyBatch(rows)) applied = true;
         for (final r in rows) {
-          if (await _apply(r)) applied = true;
           if (r.seq > seq) seq = r.seq;
         }
         await _meta!.put('seq', seq);
@@ -841,6 +902,30 @@ class CloudSync extends ChangeNotifier {
       // when the connection drops half way through a big first pull.
       if (applied) onApplied?.call();
     }
+  }
+
+  /// 5.0.1 two-pass apply: pehle connect/devices (kaun active
+  /// hai), phir baaki data, phir now, sabse aakhir connect_cmd.
+  /// Pehle seq order mein command active-device row se pehle aa
+  /// sakta tha — controller par gaana baj jata / command drop
+  /// hokar seen mark ho jata tha.
+  Future<bool> _applyBatch(List<SyncRow> rows) async {
+    int rank(SyncRow r) => switch (r.collection) {
+      'connect' || 'devices' => 0,
+      'now' => 2,
+      'connect_cmd' => 3,
+      _ => 1,
+    };
+    final ordered = [...rows]
+      ..sort((a, b) {
+        final byRank = rank(a).compareTo(rank(b));
+        return byRank != 0 ? byRank : a.seq.compareTo(b.seq);
+      });
+    var applied = false;
+    for (final r in ordered) {
+      if (await _apply(r)) applied = true;
+    }
+    return applied;
   }
 
   Future<bool> _apply(SyncRow r) async {
@@ -980,39 +1065,64 @@ class CloudSync extends ChangeNotifier {
     activeDeviceName = '${m['name'] ?? ''}';
     activeDeviceId.value = dev;
     unawaited(_meta?.put('connectActive', {'device': dev, 'name': activeDeviceName, 'at': at}) ?? Future<void>.value());
+    _publishDevices(); // active-first order turant sahi ho
     notifyListeners();
+    if (dev == deviceId) _flushDeferredCmds();
     return true;
   }
 
   Future<bool> _applyCommand(SyncRow r) async {
-    if (r.id != deviceId || r.deleted) return false; // sirf mere liye
+    // Sirf mere liye: purani row (id = target) ya per-from row
+    // (id = target|from).
+    if ((r.id != deviceId && !r.id.startsWith('$deviceId|')) || r.deleted) {
+      return false;
+    }
     final m = r.payload is Map ? (r.payload as Map)['v'] : null;
     if (m is! Map) return false;
     // Nayi list wala payload, ya purane version ka single command.
-    final cmds = m['cmds'] is List ? [for (final c in m['cmds'] as List) if (c is Map) c] : [m];
+    final cmds = m['cmds'] is List
+        ? [
+            for (final c in m['cmds'] as List)
+              if (c is Map) c,
+          ]
+        : [m];
     var applied = false;
     for (final c in cmds) {
       final from = '${c['from'] ?? ''}';
       if (from == deviceId) continue; // echo nahi
       final at = (c['at'] as num?)?.toInt() ?? r.updatedAt;
       if (at <= (_lastCmdAtBy[from] ?? 0)) continue; // ek command ek hi baar
-      _lastCmdAtBy[from] = at;
+      final cmd = ConnectCommand(
+        '${c['action'] ?? ''}',
+        from,
+        at,
+        items: [for (final x in ((c['items'] as List?) ?? const [])) Item.fromJson(x as Map)],
+        index: (c['index'] as num?)?.toInt() ?? 0,
+        position: Duration(milliseconds: (c['pos'] as num?)?.toInt() ?? 0),
+        playing: c['playing'] != false,
+        volume: (c['volume'] as num?)?.toDouble(),
+      );
       // Bahut purana command (speaker band tha, ghanton baad khula)
       // achanak gaana na chala de. Ghadi aage ho toh at future mein
       // hoga, woh chalega.
-      if (clock() - at > 120000) continue;
+      if (clock() - at > 120000) {
+        _lastCmdAtBy[from] = at;
+        continue;
+      }
+      // 5.0.1 controller-drop: playback kahin aur hai toh command
+      // yaha na baje aur seen bhi mark na ho — defer karo, active
+      // wapas yaha aaye toh chalega. Pause phir bhi chalega.
+      if (isController && cmd.action != 'pause') {
+        if (!_deferredCmds.any((d) => d.from == from && d.at == at)) {
+          _deferredCmds.add(cmd);
+          if (_deferredCmds.length > 20) _deferredCmds.removeAt(0);
+        }
+        continue;
+      }
+      _lastCmdAtBy[from] = at;
       applied = true;
       try {
-        onConnectCommand?.call(ConnectCommand(
-          '${c['action'] ?? ''}',
-          from,
-          at,
-          items: [for (final x in ((c['items'] as List?) ?? const [])) Item.fromJson(x as Map)],
-          index: (c['index'] as num?)?.toInt() ?? 0,
-          position: Duration(milliseconds: (c['pos'] as num?)?.toInt() ?? 0),
-          playing: c['playing'] != false,
-          volume: (c['volume'] as num?)?.toDouble(),
-        ));
+        onConnectCommand?.call(cmd);
       } catch (_) {}
     }
     return applied;
@@ -1089,7 +1199,16 @@ class CloudSync extends ChangeNotifier {
         final t = _ts(coll, id);
         sent[k] = t;
         final there = _exists(coll, id);
-        rows.add(SyncRow(collection: coll, id: id, payload: there ? {'v': encodeHive(_valueFor(coll, id))} : null, updatedAt: t == 0 ? 1 : t, deleted: !there, device: deviceId));
+        rows.add(
+          SyncRow(
+            collection: coll,
+            id: id,
+            payload: there ? {'v': encodeHive(_valueFor(coll, id))} : null,
+            updatedAt: t == 0 ? 1 : t,
+            deleted: !there,
+            device: deviceId,
+          ),
+        );
       }
       await b.push(rows);
       // done, unless it changed again while it was on its way

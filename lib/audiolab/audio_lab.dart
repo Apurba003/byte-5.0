@@ -304,6 +304,11 @@ class AudioLab extends ChangeNotifier {
     }
     _migrateLoudness307();
     _migrateLoudness403();
+    _migrateClean501();
+    // Migration flag (clean501) disk par pakka rahe: warna user ke
+    // khud on kiye default-tuning loudness/spatial ko agla launch
+    // phir band kar dega. Borrow se pehle hai, apni hi setting hai.
+    unawaited(_b?.put('v', jsonEncode(_m)));
   }
 
   @visibleForTesting
@@ -311,6 +316,7 @@ class AudioLab extends ChangeNotifier {
     _m = {...?m};
     _migrateLoudness307();
     _migrateLoudness403();
+    _migrateClean501();
   }
 
   /// 3.0.7: purana Punchy default (+4 dB / comp 0.35) stored ho toh ek
@@ -341,6 +347,32 @@ class AudioLab extends ChangeNotifier {
     if ((mode == null || mode == 1) && boost is num && boost == 6 && comp is num && comp == 0.5) {
       _m['ldBoost'] = 4.5;
       _m['ldComp'] = 0.3;
+    }
+  }
+
+  /// 5.0.1 clean defaults (Apu: normal sound clean, loud/spatial sirf
+  /// Audio Lab se khud on karo): pehle loudness + halka Wide spatial
+  /// default ON the, isliye stored default-equivalent ON ko ek baar
+  /// OFF karo. Tuning (mode/boost/comp/bass, spatial strength) waisi
+  /// ki waisi preserve — user dobara on kare toh wahi mile. User ne
+  /// khud tuning badli ho (custom) toh ON bilkul untouched: woh uski
+  /// apni pasand hai, default nahi.
+  void _migrateClean501() {
+    if (_m['clean501'] == true) return;
+    _m['clean501'] = true;
+    final mode = _m['ldMode'];
+    final boost = _m['ldBoost'];
+    final comp = _m['ldComp'];
+    final bass = _m['ldBass'];
+    final defaultTuning =
+        (mode == null || mode == 1) &&
+        (boost == null || (boost is num && boost == 4.5)) &&
+        (comp == null || (comp is num && comp == 0.3)) &&
+        bass == null;
+    if (_m['ldOn'] == true && defaultTuning) _m['ldOn'] = false;
+    final spStr = _m['spStr'];
+    if (_m['spMode'] == 1 && (spStr == null || (spStr is num && spStr == 0.4))) {
+      _m['spMode'] = 0; // strength preserve, sirf mode off
     }
   }
 
@@ -400,9 +432,14 @@ class AudioLab extends ChangeNotifier {
   Map<String, Object?> get debugAll => _copy(_m);
 
   /// This phone's sound, ready to send to a party (only [partyKeys]).
+  /// 5.0.1: loudness/spatial kabhi chhua hi na ho (key absent = clean
+  /// default OFF) toh woh OFF saaf bhejo — guest ka apna ON host ke
+  /// clean sound ke naam par chalta na rahe.
   Map<String, Object?> partySound() => _copy({
     for (final e in _m.entries)
       if (partyKeys.contains(e.key)) e.key: e.value,
+    if (!_m.containsKey('ldOn')) 'ldOn': false,
+    if (!_m.containsKey('spMode')) 'spMode': 0,
   });
 
   /// Use [host]'s sound for now. The first call keeps an exact copy of this
@@ -411,8 +448,9 @@ class AudioLab extends ChangeNotifier {
   void borrow(Map host) {
     _own ??= _copy(_m);
     final next = _copy(_own!)..removeWhere((k, _) => partyKeys.contains(k));
-    // Host ne spatial kabhi chhua hi nahi (spMode key nahi) toh guest ka
-    // apna spatial (Off bhi) waisa hi rahe — default Wide usey na badle.
+    // Purana host spatial kabhi chhua hi nahi (spMode key nahi) toh
+    // guest ka apna spatial (Off bhi) waisa hi rahe. Naya host
+    // partySound mein spMode:0 saaf bhejta hai (clean default).
     if (!host.containsKey('spMode')) {
       for (final k in const ['spMode', 'spStr']) {
         if (_own!.containsKey(k)) next[k] = _own![k];
@@ -549,14 +587,14 @@ class AudioLab extends ChangeNotifier {
   }
 
   // ── Loudness ──
-  bool get loudOn => _g('ldOn', true); // 3.0.1: on by default (Apu: songs too quiet on Windows/Android)
+  bool get loudOn => _g('ldOn', false); // 5.0.1: clean normal default OFF; loud sirf Audio Lab se khud on karo
   set loudOn(bool v) => _s('ldOn', v);
   LoudMode get loudMode => LoudMode.values[_g('ldMode', 1)]; // default Punchy (+4.5 dB, 4.0.3 safe)
   /// 5.0: Boost/Bass/mode slider ghumana user ka explicit action hai
-  /// (spatialStrength wala rule) — loudness on (default bhi) ho toh
-  /// explicit mark karo, warna web par slider ghumane se graph route
-  /// hi nahi karta tha aur loud/bass dummy lagta tha. Off ho toh
-  /// on nahi karte (slider waha disabled hai).
+  /// (spatialStrength wala rule) — loudness on ho toh explicit mark
+  /// karo, warna web par slider ghumane se graph route hi nahi karta
+  /// tha aur loud/bass dummy lagta tha. Off ho toh on nahi karte
+  /// (slider waha disabled hai).
   void _markLoudExplicit() {
     if (loudOn) _m['ldOn'] = true;
   }
@@ -574,9 +612,9 @@ class AudioLab extends ChangeNotifier {
   double get loudComp => _g('ldComp', loudModes[loudMode]!.comp);
   set loudComp(double v) { _markLoudExplicit(); _s('ldComp', v.clamp(0.0, 1.0)); }
 
-  /// True when the user switched Loudness himself (not just the default).
-  /// Web uses this: default-on loudness must not route the WebAudio graph
-  /// (iPhone lock-screen playback stays plain); an explicit on does.
+  /// True when the user switched Loudness himself (stored ON).
+  /// Web uses this: only an explicit on routes the WebAudio graph
+  /// (iPhone lock-screen playback stays plain otherwise).
   bool get loudOnExplicit => _m['ldOn'] == true;
 
   // 3.0.2 (Apu: loudness ke saath bass bhi lagatar badhe): the loudness
@@ -761,15 +799,15 @@ class AudioLab extends ChangeNotifier {
   }
 
   // ── Spatial Audio (4.0) ──
-  // Default halka Wide ON: purani setting (koi spMode key nahi) migrate
-  // hokar Wide par aati hai. Clipping guard pakka hai — width ke saath
-  // power compensation (compDb) aur -3 dB limiter spatial par bhi on
-  // rehta hai, loudness/bass ke saath bhi. Web par default Wide graph
-  // route nahi karta (iPhone lock-screen plain rahe, loudness wala rule);
-  // waha user ke khud chune (explicit) mode par hi spatial lagta hai.
+  // 5.0.1: default OFF (clean normal sound); Wide/Concert/3D/8D sirf
+  // user khud chune toh. On ho toh clipping guard pakka hai — width
+  // ke saath power compensation (compDb) aur -3 dB limiter spatial
+  // par bhi on rehta hai, loudness/bass ke saath bhi. Web par user
+  // ke khud chune (explicit) mode par hi spatial graph par lagta hai
+  // (iPhone lock-screen plain rahe, loudness wala rule).
   SpatialMode get spatialMode {
     final i = _m['spMode'];
-    return i is int && i >= 0 && i < SpatialMode.values.length ? SpatialMode.values[i] : SpatialMode.wide;
+    return i is int && i >= 0 && i < SpatialMode.values.length ? SpatialMode.values[i] : SpatialMode.off;
   }
 
   set spatialMode(SpatialMode m) {
@@ -781,15 +819,15 @@ class AudioLab extends ChangeNotifier {
 
   bool get spatialOn => spatialMode != SpatialMode.off;
 
-  /// User ne khud mode chuna hai ya default Wide chal raha hai (web rule).
+  /// User ne khud mode chuna hai ya clean default Off chal raha hai (web rule).
   bool get spatialExplicit => _m['spMode'] is int;
 
   double get spatialStrength => _g('spStr', spatialModeStrength[spatialMode]!).clamp(0.0, 1.0).toDouble();
   set spatialStrength(double v) {
-    // Slider ghumana user ka explicit action hai: default Wide par bhi
-    // mode ko explicit mark karo, taaki web graph route kare (warna
-    // slider ghumane se kuch nahi hota tha — dummy-feel). Lock-screen
-    // plain rule waisa hi: bina chhue default graph route nahi karta.
+    // Slider ghumana user ka explicit action hai: mode on ho toh use
+    // explicit mark karo, taaki web graph route kare (warna slider
+    // ghumane se kuch nahi hota tha — dummy-feel). Lock-screen plain
+    // rule waisa hi: bina chhue default graph route nahi karta.
     // Off par slider strength yaad rakhe, mode on nahi kare.
     if (spatialOn) _m['spMode'] ??= spatialMode.index;
     _s('spStr', v.clamp(0.0, 1.0).toDouble());

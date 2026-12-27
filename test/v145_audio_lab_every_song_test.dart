@@ -30,6 +30,8 @@ Map<String, Object?> mySound() => {
   'nodes': [for (final n in nodesFromBands(eqPresets['Bass Booster']!)) n.toJson()],
   'rvOn': true,
   'ldOn': true,
+  'spMode': 1, // Wide khud chuna (5.0.1 clean default Off hai)
+  'clean501': true, // migration ke baad ki apni pasand
   'bal': -0.3,
   'mono': false,
   'semis': 0.0,
@@ -208,7 +210,7 @@ void main() {
     test('a guest is told what his device skips of the host\'s sound', () {
       final host = {...mySound(), 'semis': -2.0, 'xfOn': true};
       expect(SoundCaps.android.skippedIn(host), isEmpty);
-      expect(SoundCaps.ios.skippedIn(host), ['reverb', 'crossfeed', 'pitch']); // 4.0 iPhone loudness asal hai; spatial host ne chhua nahi (audit_404)
+      expect(SoundCaps.ios.skippedIn(host), ['reverb', 'crossfeed', 'spatial audio', 'pitch']); // iPhone loudness asal hai, spatial nahi
       expect(SoundCaps.web.skippedIn(host), ['reverb', 'balance', 'pitch']); // 4.0 web crossfeed graph mein asal hai
       expect(SoundCaps.desktop.skippedIn(host), isEmpty);
     });

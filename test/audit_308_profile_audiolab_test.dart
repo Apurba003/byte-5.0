@@ -7,8 +7,8 @@ import 'package:flutter_test/flutter_test.dart';
 // pura option — loudness aur bass wahi se aasani se select ho.
 void main() {
   test('bass alag se select hota hai, cap +3.5, loudness off = 0', () {
-    final lab = AudioLab()..openForTest({});
-    // Default: bass boost ke proportional (Punchy +6 -> bass +4.5).
+    final lab = AudioLab()..openForTest({})..loudOn = true;
+    // Loud on: bass boost ke proportional (Punchy +4.5 -> bass +2.475).
     expect(lab.loudBassManualDb, isNull);
     expect(lab.loudBassDb, closeTo(2.475, 0.001));
     // User bass khud select kare toh wahi lage, boost badalne par bhi.
@@ -31,7 +31,7 @@ void main() {
   });
 
   test('mode select karne par bass wapas proportional (auto)', () {
-    final lab = AudioLab()..openForTest({});
+    final lab = AudioLab()..openForTest({})..loudOn = true;
     lab.loudBassManualDb = 1.0;
     lab.loudMode = LoudMode.max; // boost +7 -> bass cap +3.5
     expect(lab.loudBassManualDb, isNull);

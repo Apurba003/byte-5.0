@@ -149,6 +149,8 @@ Future<void> main() async {
   final webFallback =
       WebStreamFallback(proxyEndpoint: kIsWeb ? WebProxy.endpoint : null);
   ByteAudioHandler.webFallbackUrl = webFallback.urlFor;
+  ByteAudioHandler.webCachedUrl = webFallback.cachedUrlFor;
+  ByteAudioHandler.webCatalogueLength = webFallback.lengthFor;
   ByteAudioHandler.webPrefetch = webFallback.prefetch;
   ByteAudioHandler.webInvalidate = webFallback.invalidate;
   ByteAudioHandler.webMatchId = webFallback.matchIdFor;

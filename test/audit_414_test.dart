@@ -56,10 +56,10 @@ AudioQuality? decide({
 );
 
 void main() {
-  test('version 5.0.0 hai, pubspec 5.0.0+500, credit Apurba Laskar', () {
-    expect(Brand.version, '5.0.0');
+  test('version 5.0.1 hai, pubspec 5.0.1+501, credit Apurba Laskar', () {
+    expect(Brand.version, '5.0.1');
     expect(Brand.owner, 'Apurba Laskar');
-    expect(src('pubspec.yaml'), contains('version: 5.0.0+500'));
+    expect(src('pubspec.yaml'), contains('version: 5.0.1+501'));
   });
 
   group('quality upgrade policy', () {
@@ -271,12 +271,12 @@ void main() {
   });
 
   group('per-network quality + prefer-lossless', () {
-    test('defaults: wifi/mobile lossless, prefer-lossless ON, upgrade ON', () {
+    test('defaults: wifi/mobile lossless, prefer-lossless ON, upgrade OFF (5.0.1 stutter-first)', () {
       final st = Settings();
       expect(st.wifiQuality, AudioQuality.lossless);
       expect(st.mobileQuality, AudioQuality.lossless);
       expect(st.preferLossless, isTrue);
-      expect(st.qualityUpgrade, isTrue);
+      expect(st.qualityUpgrade, isFalse); // earned cap agle gaane se, mid-song switch nahi
     });
 
     test('addon ceiling: mobile Normal par lossless data nahi khata', () {
@@ -543,6 +543,7 @@ void main() {
     setUp(() async {
       Services.i = await makeServices();
       Services.i.lab.openForTest();
+      Services.i.lab.loudOn = true; // 5.0.1 clean default OFF, sliders ke liye khud on
     });
 
     testWidgets(
@@ -603,7 +604,7 @@ void main() {
           findsOneWidget,
           reason: 'capable na ho toh sach note, fake Atmos nahi',
         );
-        // Loud option player side se: modes + sliders (loudness on default)
+        // Loud option player side se: modes + sliders (loudness khud on)
         expect(find.byKey(const ValueKey('output-loud-max')), findsOneWidget);
         expect(find.byKey(const ValueKey('output-boost')), findsOneWidget);
         expect(find.byKey(const ValueKey('output-bass')), findsOneWidget);

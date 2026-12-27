@@ -12,10 +12,10 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   group('Byte 3.0 brand', () {
-    test('naam, credit aur version 5.0.0', () {
+    test('naam, credit aur version 5.0.1', () {
       expect(Brand.appName, 'Byte');
       expect(Brand.owner, 'Apurba Laskar');
-      expect(Brand.version, '5.0.0');
+      expect(Brand.version, '5.0.1');
     });
   });
 
@@ -67,6 +67,7 @@ void main() {
     test('AudioLab: preset lagao, native config mein wahi gains jayein', () {
       final lab = AudioLab()..openForTest();
       expect(lab.eqOn, isFalse, reason: 'default off');
+      lab.loudOn = true; // 5.0.1 clean default OFF, bass shelf ke liye khud on
       lab.applyPreset('Bass Booster');
       lab.eqOn = true;
       final c = lab.nativeConfig();

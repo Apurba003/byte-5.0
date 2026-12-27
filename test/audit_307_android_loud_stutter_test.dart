@@ -9,9 +9,10 @@ import 'package:byte/audiolab/audio_lab.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  test('Android loudness: default Punchy +4.5 dB, comp 0.3, limiter guard (4.0.3)', () {
+  test('Android loudness: clean default OFF, on = Punchy +4.5/comp 0.3/limiter', () {
     final lab = AudioLab()..openForTest({});
-    expect(lab.loudOn, isTrue);
+    expect(lab.loudOn, isFalse, reason: '5.0.1 clean normal default');
+    lab.loudOn = true;
     expect(lab.loudBoost, 4.5, reason: '4.0.3 phatna band, naram default');
     expect(lab.loudComp, 0.3);
     final c = lab.nativeConfig();

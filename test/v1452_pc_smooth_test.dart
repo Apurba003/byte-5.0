@@ -51,7 +51,7 @@ class _TickingState extends State<_Ticking> with SingleTickerProviderStateMixin 
 void main() {
   tearDown(() => LyricsPace.isPlaying = () => true);
 
-  testWidgets('lyric clock: per frame while playing, no frames while paused, back on play', (tester) async {
+  testWidgets('lyric clock: 33ms timer while playing (5.0.1 sab platform), no frames while paused, back on play', (tester) async {
     var playing = true;
     LyricsPace.isPlaying = () => playing;
     await tester.pumpWidget(const _Ticking());
@@ -59,8 +59,9 @@ void main() {
     for (var i = 0; i < 10; i++) {
       await tester.pump(const Duration(milliseconds: 16));
     }
-    expect(st.pace.perFrame, isTrue);
-    expect(tester.binding.hasScheduledFrame, isTrue);
+    // 5.0.1: bajte gaane par bhi 33 ms timer, per-frame nahi.
+    expect(st.pace.perFrame, isFalse);
+    expect(tester.binding.hasScheduledFrame, isFalse);
     playing = false;
     await tester.pump(const Duration(milliseconds: 16));
     await tester.pump(const Duration(milliseconds: 16));
@@ -71,15 +72,15 @@ void main() {
     expect(st.ticks - before, inInclusiveRange(3, 5), reason: 'paused: a 4×/s check (catches a seek)');
     playing = true;
     await tester.pump(const Duration(milliseconds: 300));
-    expect(st.pace.perFrame, isTrue);
-    expect(tester.binding.hasScheduledFrame, isTrue);
+    expect(st.pace.perFrame, isFalse);
+    expect(tester.binding.hasScheduledFrame, isFalse);
     await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets('computers: a playing song\'s lyrics move 30×/s on a timer, not every refresh', (tester) async {
     LyricsPace.isPlaying = () => true;
     LyricsPace.playingStepMs = 33;
-    addTearDown(() => LyricsPace.playingStepMs = 0);
+    addTearDown(() => LyricsPace.playingStepMs = 33); // 5.0.1 default sab platform
     await tester.pumpWidget(const _Ticking());
     final st = tester.state<_TickingState>(find.byType(_Ticking));
     await tester.pump(const Duration(milliseconds: 16));

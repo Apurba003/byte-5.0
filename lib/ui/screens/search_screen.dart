@@ -222,6 +222,7 @@ class SearchScreenState extends State<SearchScreen> with AutomaticKeepAliveClien
                     child: LiquidGlass(
                       key: const ValueKey('glass-search'),
                       radius: BorderRadius.circular(22),
+                      lite: true, // 5.0.1: solid page bg ke upar hai, live blur bekaar
                       tint: p.fill.withValues(alpha: 0.6),
                       child: Row(
                         children: [

@@ -78,6 +78,7 @@ void main() {
     });
 
     test('equalizer off sends a flat curve and no preamp', () {
+      lab.loudOn = true; // 5.0.1 clean default OFF
       lab.applyPreset('Bass Booster');
       lab.eqOn = false;
       final c = lab.nativeConfig();
@@ -87,7 +88,7 @@ void main() {
       lab.loudOn = false;
       expect((lab.nativeConfig()['gains'] as List).every((g) => g == 0), isTrue);
       lab.loudOn = true;
-      // Loudness is on by default (3.0.1): its +4 dB boost is the input gain.
+      // Loudness khud on: Punchy +4.5 dB boost hi input gain hai.
       expect(c['inputGain'], 4.5);
       lab.eqOn = true;
       final c2 = lab.nativeConfig();
@@ -240,8 +241,8 @@ void main() {
         await t.tap(find.byKey(ValueKey(k)));
         await t.pump();
       }
-      // Loudness starts ON (3.0.1 default), so its tap turned it off.
-      expect([lab.reverbOn, lab.loudOn, lab.crossfeedOn, lab.mono], [true, false, true, true]);
+      // 5.0.1 clean default: loudness bhi tap se on hota hai.
+      expect([lab.reverbOn, lab.loudOn, lab.crossfeedOn, lab.mono], [true, true, true, true]);
       expect(find.text('Atmos surround decoder'), findsOneWidget);
     });
 

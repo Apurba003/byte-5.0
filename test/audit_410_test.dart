@@ -14,7 +14,7 @@ import 'package:flutter_test/flutter_test.dart';
 // seek har frame interpolate, har cheez animated, reduce-motion respect.
 void main() {
   test('version 5.0.0 hai, pubspec 5.0.0+500, credit Apurba Laskar', () {
-    expect(Brand.version, '5.0.0');
+    expect(Brand.version, '5.0.1');
     expect(Brand.owner, 'Apurba Laskar');
     expect(File('pubspec.yaml').readAsStringSync(), contains('version: 5.0.0+500'));
   });

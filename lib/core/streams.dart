@@ -18,7 +18,9 @@ class AudioStream {
   final int itag;
   final String url;
   final String mime; // e.g. audio/webm; codecs="opus"
-  final int bitrate;
+  /// Asal bitrate jab source bataye; pata na ho toh null — badge/
+  /// stats mein guess kabhi nahi (5.0.1: catalogue suffix/proxy).
+  final int? bitrate;
   final int? contentLength;
   final int? durationMs;
   final double? loudnessDb;
@@ -82,7 +84,7 @@ class AudioStream {
   /// Sach quality label: "Lossless · FLAC · 1411 kbps" sirf asal
   /// lossless par; lossy par "AAC · 320 kbps" (Lossless shabd nahi).
   String get qualityLabel =>
-      '${atmos ? 'Dolby Atmos · ' : lossless ? 'Lossless · ' : ''}$codecLabel · ${(bitrate / 1000).round()} kbps';
+      '${atmos ? 'Dolby Atmos · ' : lossless ? 'Lossless · ' : ''}$codecLabel${bitrate == null ? '' : ' · ${(bitrate! / 1000).round()} kbps'}';
 
   String get extension => lossless
       ? (mime.toLowerCase().contains('flac')
@@ -93,7 +95,7 @@ class AudioStream {
       : (isMp4 ? 'm4a' : 'webm');
   bool get expired => DateTime.now().isAfter(expiresAt.subtract(const Duration(minutes: 10)));
   @override
-  String toString() => 'AudioStream(itag $itag, $mime, ${bitrate ~/ 1000} kbps, $client)';
+  String toString() => 'AudioStream(itag $itag, $mime, ${bitrate == null ? '?' : bitrate! ~/ 1000} kbps, $client)';
 }
 
 /// Picks the audio stream for a quality. [preferMp4] is required on iOS/Safari
@@ -131,7 +133,7 @@ AudioStream? pickAudioStream(Map<String, dynamic> player, AudioQuality q, {bool 
     itag: (f['itag'] as num).toInt(),
     url: url,
     mime: f['mimeType'] as String,
-    bitrate: (f['bitrate'] as num? ?? 0).toInt(),
+    bitrate: ((f['bitrate'] as num?)?.toInt() ?? 0) > 0 ? (f['bitrate'] as num).toInt() : null,
     contentLength: int.tryParse('${f['contentLength'] ?? ''}'),
     durationMs: int.tryParse('${f['approxDurationMs'] ?? ''}'),
     loudnessDb: (f['loudnessDb'] as num?)?.toDouble(),
@@ -255,7 +257,9 @@ class StreamResolver {
   /// play past it. Tests shorten. (3.0: 4s -> 2.5s — catalogue pehla
   /// source hai, YouTube backup hai; backup mein start speed marginal
   /// quality se zyada zaroori hai.)
-  Duration sweepTimeout = const Duration(milliseconds: 2500);
+  // 5.0.1: 2.5s -> 1.2s. Haath mein playable stream hai; 256 ki
+  // talaash gaane ki shuruaat ko ruk-ruk na banaye.
+  Duration sweepTimeout = const Duration(milliseconds: 1200);
 
   /// Overall cap for one resolve (all clients/attempts/probes):
   /// gaana loading par atka na rahe (2.0.30; 3.0 mein 18s -> 12s,
@@ -269,7 +273,18 @@ class StreamResolver {
   /// will play to the end.
   ///
   /// [avoid] names clients whose stream just failed mid-song: they're tried last.
-  Future<AudioStream> resolve(String videoId, AudioQuality q, {bool preferMp4 = false, bool probe = true, Set<String> avoid = const {}}) async {
+  /// [cancelled] 5.0.1: source race haar gaya (catalogue jeet gaya)
+  /// toh resolve beech mein ruk jaye — haarne wala client/probe/
+  /// sweep bajte gaane ki bandwidth na khaye. Har stage ke beech
+  /// check hota hai; chalti request apne timeout par khatam hogi,
+  /// nayi request nahi jayegi.
+  Future<AudioStream> resolve(String videoId, AudioQuality q, {bool preferMp4 = false, bool probe = true, Set<String> avoid = const {}, bool Function()? cancelled}) async {
+    bool dead() => cancelled?.call() ?? false;
+    // 5.0.1 race-cancel: cache hit bhi cancelled resolve ko na mile —
+    // haarne wala race jeetne wale source ke side-effect (stats/cache
+    // note) na kare. Har stage (attempt/probe/sweep) se pehle yahi
+    // check hai; chalti request timeout par khatam hogi, nayi nahi.
+    if (dead()) throw StateError('resolve cancelled: race haar gaya');
     final c = _cache[videoId];
     // (an Opus stream cached for Android must not be handed to an iPhone player)
     // A cached low fallback (itag 139, 50 kbps) is never served again
@@ -285,18 +300,18 @@ class StreamResolver {
     };
     if (avoid.isEmpty &&
         c != null &&
-        c.$3.bitrate <= capBitrate &&
+        (c.$3.bitrate ?? 0) <= capBitrate &&
         (c.$2 == preferMp4 || c.$3.isMp4) &&
         !c.$3.expired &&
         // 50 kbps wala last-resort normal/high par cache se na baje:
         // behtar client ab jawab de sakta hai, re-resolve karo.
-        !(q != AudioQuality.low && c.$3.bitrate < lowBitrate) &&
+        !(q != AudioQuality.low && (c.$3.bitrate ?? 0) < lowBitrate) &&
         // 4.0: adaptive start ka cached normal stream high/lossless
         // earn hone ke baad na chipke — behtar stream ke liye
         // re-resolve (sweep) karo jab cached 200 kbps se neeche ho.
         !(q.index >= AudioQuality.high.index &&
             c.$1.index < q.index &&
-            c.$3.bitrate < 200000 &&
+            (c.$3.bitrate ?? 0) < 200000 &&
             !c.$3.lossless)) return c.$3;
     Object? lastError;
     final deadlineAt =
@@ -311,18 +326,26 @@ class StreamResolver {
 
     final order = [...playerClients.where((c) => !avoid.contains(c.name)), ...playerClients.where((c) => avoid.contains(c.name))];
     for (final client in order) {
+      if (dead()) throw StateError('resolve cancelled: race haar gaya');
       if (remaining() <= Duration.zero) {
         throw TimeoutException('stream resolve deadline', resolveDeadline);
       }
       // A network hiccup on the good client must not push playback onto a
       // client whose streams stop after 1 MB: each client gets a second try.
       for (var attempt = 0; attempt < 2; attempt++) {
+        // 5.0.1: attempt (retry) se pehle dead check — pehle attempt
+        // ke dauraan race haar gaya ho toh dusra attempt player/
+        // probe/sweep phir se bajte gaane ki bandwidth khaata tha.
+        if (dead()) throw StateError('resolve cancelled: race haar gaya');
         try {
           final p = await yt.player(videoId, clients: [client]).timeout(capped(clientTimeout));
+          if (dead()) throw StateError('resolve cancelled: race haar gaya');
           final s = pickAudioStream(p, q, preferMp4: preferMp4, preferAtmos: preferAtmos());
           if (s == null) break;
           if (probe) {
+            if (dead()) throw StateError('resolve cancelled: race haar gaya');
             final whole = await _servesWholeFile(s, budget: remaining());
+            if (dead()) throw StateError('resolve cancelled: race haar gaya');
             if (whole == false) {
               lastError = StateError('stream from ${client.name} stops after the first part');
               break;
@@ -338,7 +361,13 @@ class StreamResolver {
           // Below 200 kbps, quickly ask the other clients and keep the
           // best (deadline-capped so a slow network still starts fast
           // on the stream already in hand).
-          if (q.index >= AudioQuality.high.index && s.bitrate < 200000 && !s.lossless) {
+          // 5.0.1: sweep sirf 160 kbps se neeche — 160 haath mein
+          // ho toh wahi bajao, 256 ki talaash mein start mat roko
+          // (catalogue primary 320 deta hai, yeh backup hai).
+          if (q.index >= AudioQuality.high.index && (s.bitrate ?? 0) < 160000 && !s.lossless) {
+            // Sweep se pehle dead check: haar chuka race dusre
+            // clients ko jagaye hi na.
+            if (dead()) throw StateError('resolve cancelled: race haar gaya');
             var best = s;
             // Ask the other clients in parallel, not one by one: most
             // songs top out at 160, so a sequential sweep would delay
@@ -357,24 +386,33 @@ class StreamResolver {
             for (final other in others) {
               () async {
                 try {
+                  if (dead()) return;
                   // Late sweep answers must not keep eating bandwidth
                   // after the cap: their request timeout IS the cap.
                   final p2 = await yt
                       .player(videoId, clients: [other])
                       .timeout(capped(sweepTimeout));
-                  if (!sweepLive) return;
+                  // 5.0.1: probe se pehle dead/sweepLive check —
+                  // pehle probe chal jaata tha, check baad mein tha:
+                  // haar chuka race probe ki bandwidth bhi khaata tha.
+                  if (!sweepLive || dead()) return;
                   final s2 = pickAudioStream(p2, q, preferMp4: preferMp4, preferAtmos: preferAtmos());
                   if (s2 != null &&
-                      s2.bitrate > best.bitrate &&
+                      (s2.bitrate ?? 0) > (best.bitrate ?? 0) &&
                       (!probe ||
                           await _servesWholeFile(s2, budget: remaining()) !=
                               false) &&
                       sweepLive &&
-                      s2.bitrate > best.bitrate) {
+                      !dead() &&
+                      (s2.bitrate ?? 0) > (best.bitrate ?? 0)) {
                     best = s2;
                   }
-                } catch (_) {}
-                if (--pending == 0 && !done.isCompleted) done.complete();
+                } catch (_) {} finally {
+                  // 5.0.1: dead/sweepLive return par bhi pending
+                  // ghate — pehle return decrement skip karta tha aur
+                  // cancelled sweep poora sweepTimeout atka rehta tha.
+                  if (--pending == 0 && !done.isCompleted) done.complete();
+                }
               }();
             }
             if (pending > 0) {
@@ -382,9 +420,10 @@ class StreamResolver {
                   onTimeout: () {});
             }
             sweepLive = false;
+            if (dead()) throw StateError('resolve cancelled: race haar gaya');
             // The 50 kbps last resort is played, never cached: the
             // next tap/retry re-resolves instead of replaying it.
-            if (best.bitrate >= lowBitrate) {
+            if ((best.bitrate ?? 0) >= lowBitrate) {
               _cache[videoId] = (q, preferMp4, best);
               if (_cache.length > 200) _cache.remove(_cache.keys.first);
             }
@@ -394,6 +433,12 @@ class StreamResolver {
           if (_cache.length > 200) _cache.remove(_cache.keys.first);
           return s;
         } catch (e) {
+          // 5.0.1: cancelled resolve generic catch mein retry na ho.
+          // Pehle cancelled StateError bhi yahi girta tha, retryPause
+          // ke baad attempt 2 (phir agla client) poora player/probe/
+          // sweep dobara chalata tha — haar chuka race bajte gaane
+          // se bandwidth ladta rehta tha. Dead hai toh turant bahar.
+          if (dead()) throw StateError('resolve cancelled: race haar gaya');
           lastError = e;
           await Future<void>.delayed(capped(retryPause));
         }

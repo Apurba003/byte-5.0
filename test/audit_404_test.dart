@@ -21,11 +21,15 @@ void main() {
   test('2. web spatial: slider ghumana explicit-on, graph route; mode tap strength reset nahi', () {
     final lab = AudioLab()..openForTest({});
     lab.loudOn = false;
-    // Default Wide UI ON dikhta hai par graph route nahi (lock-screen plain).
-    expect(lab.spatialMode, SpatialMode.wide);
+    // 5.0.1 clean default Off, graph route nahi (lock-screen plain).
+    expect(lab.spatialMode, SpatialMode.off);
     expect(WebSoundBackend.spatialFor(lab), isNull);
-    // Slider akela ghumaya = user ka explicit action, ab graph route ho.
+    // Off par slider strength yaad rakhe, khud on nahi kare.
     lab.spatialStrength = 0.7;
+    expect(lab.spatialMode, SpatialMode.off);
+    expect(WebSoundBackend.spatialFor(lab), isNull);
+    // Mode khud chuna = explicit, ab graph route ho (strength wahi 0.7).
+    lab.spatialMode = SpatialMode.wide;
     expect(lab.spatialExplicit, isTrue);
     expect(WebSoundBackend.spatialFor(lab), isNotNull);
     expect(WebSoundBackend.spatialFor(lab)!.width, greaterThan(1.3)); // 4.0.3 width coeff 0.45
@@ -76,7 +80,7 @@ void main() {
   });
 
   test('6. stacked gain guard: band cap + net peak ceiling, loudness normal waisi', () {
-    final lab = AudioLab()..openForTest({});
+    final lab = AudioLab()..openForTest({})..loudOn = true;
     // 4.0.3 Punchy naram: input gain +4.5, net <= 7 (phatna band).
     expect(lab.nativeConfig()['inputGain'], 4.5);
     // Sab kuch ek saath max: EQ manual preamp, AutoEQ, tilt, bass shelf,

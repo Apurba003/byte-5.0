@@ -7,15 +7,18 @@ import 'package:flutter_test/flutter_test.dart';
 
 // 4.0 (Apu): Auris jaisa Spatial Audio — original implementation, koi copy
 // nahi. Mid-side widening + Haas + halka room, limiter guard ke saath.
-// Default halka Wide ON (clipping guard: compensation + limiter), web par
-// sirf explicit on par graph route hota hai (iPhone lock-screen plain rahe),
+// 5.0.1 clean default OFF (on ho toh clipping guard: compensation +
+// limiter), web par sirf explicit on par graph route hota hai,
 // Windows/iPhone par caps false + sach note, dummy nahi.
 void main() {
-  test('default halka Wide ON, purani setting migrate (koi key nahi = Wide)', () {
+  test('clean default OFF, khud Wide chuno toh guard ke saath on', () {
     final lab = AudioLab()..openForTest({});
-    expect(lab.spatialMode, SpatialMode.wide);
-    expect(lab.spatialOn, isTrue);
+    expect(lab.spatialMode, SpatialMode.off, reason: '5.0.1 clean normal');
+    expect(lab.spatialOn, isFalse);
     expect(lab.spatialExplicit, isFalse); // user ne abhi chhua nahi
+    expect(lab.nativeConfig()['spOn'], isFalse);
+    lab.spatialMode = SpatialMode.wide;
+    expect(lab.spatialOn, isTrue);
     final p = lab.spatialParams;
     expect(p.width, greaterThan(1.15)); // asal widening
     expect(p.width, lessThan(1.6)); // halka hi hai
@@ -52,7 +55,7 @@ void main() {
     expect(lab.spatialExplicit, isTrue);
     // Galat purani value crash nahi kare.
     final bad = AudioLab()..openForTest({'spMode': 99, 'spStr': 'x'});
-    expect(bad.spatialMode, SpatialMode.wide);
+    expect(bad.spatialMode, SpatialMode.off, reason: 'galat value = clean off');
   });
 
   test('compensation power guard: width ke saath level surakshit', () {
@@ -70,8 +73,9 @@ void main() {
   test('loudness/bass ke saath kaam kare, limiter ceiling wahi -3', () {
     final lab = AudioLab()..openForTest({});
     lab.spatialMode = SpatialMode.concert;
+    lab.loudOn = true;
     final c = lab.nativeConfig();
-    expect(c['mbcOn'], isTrue); // loudness default on
+    expect(c['mbcOn'], isTrue); // loudness khud on kiya
     expect(c['loudBassDb'], greaterThan(0));
     expect(c['limiterThreshold'], AudioLab.limiterCeilingDb);
     expect(c['spWidth'], lab.spatialParams.width);
@@ -121,11 +125,10 @@ void main() {
     expect(mpvFilterGraph(lab), isNot(contains('adelay=')));
   });
 
-  test('web: default Wide graph route NAHI kare, explicit on kare', () {
+  test('web: clean default graph route NAHI kare, explicit on kare', () {
     final lab = AudioLab()..openForTest({});
-    lab.loudOn = false; // loudOnExplicit bhi false (key hai par false)
     final web = WebSoundBackend();
-    // Default wide (explicit nahi): web graph plain rahe (lock screen).
+    // Default off: web graph plain rahe (lock screen).
     expect(WebSoundBackend.spatialFor(lab), isNull);
     lab.spatialMode = SpatialMode.wide; // user ne khud chuna
     expect(WebSoundBackend.spatialFor(lab), isNotNull);

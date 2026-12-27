@@ -66,10 +66,11 @@ void main() {
     expect(r.contentLength, body.length);
     final got = await collect(r.stream);
     expect(got, body);
-    // 4.0.4: 256 KB pieces, 2-piece pipeline (boundary gap nahi)
-    expect(srv.ranges.first, 'bytes=0-262143');
-    expect(srv.ranges.length, 14);
-    expect(srv.ranges.last, 'bytes=3407872-3499999');
+    // 5.0.1: pehla piece 64 KB (pehla sound jaldi), phir 256 KB
+    expect(srv.ranges.first, 'bytes=0-65535');
+    expect(srv.ranges[1], 'bytes=65536-327679');
+    expect(srv.ranges.length, 15);
+    expect(srv.ranges.last, 'bytes=3473408-3499999');
     expect(srv.agents.toSet(), {'TestAgent/1'});
   });
 
@@ -100,6 +101,6 @@ void main() {
     addTearDown(() => srv.http.close(force: true));
     final src = ChunkedHttpSource(url, length: body.length, mime: 'audio/mp4');
     await expectLater(collect((await src.request()).stream), throwsA(isA<StreamRefused>()));
-    expect(srv.ranges.length, lessThanOrEqualTo(2), reason: 'pipeline ki do request, retry nahi');
+    expect(srv.ranges.length, 1, reason: 'sequential piece, refusal par retry nahi');
   });
 }

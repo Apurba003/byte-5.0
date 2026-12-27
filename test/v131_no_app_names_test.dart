@@ -34,7 +34,6 @@ void main() {
   const loginLabels = [
     'Sign in with Google', 'Spotify account', 'Log in with Spotify', 'My Spotify playlists', 'YouTube Music playlists',
     'import playlists from Spotify', 'Spotify, Apple Music', 'ListenBrainz', 'Last.fm', 'Google account', 'Google sign-in', '(Gmail works)', 'Google: ',
-    'Dolby Atmos', 'YouTube \u00b7', 'Online is lossy', // 5.0: honest quality/source labels (real Atmos only, lossy note)
     'Log in to ', // 1.4.1: "Log in to Amazon Music, Apple Music, …" (Settings → Music apps row)
   ];
   bool loginLabel(String s) => loginLabels.any(s.contains) || s == 'YouTube Music';

@@ -143,7 +143,9 @@ void main() {
       final beforeCfg = guest.nativeConfig();
       final wire = jsonDecode(jsonEncode(host.partySound())) as Map;
       // Only sound is lent: no speed/slowed, transitions, output or presets.
-      expect(wire.keys.toSet(), AudioLab.partyKeys.intersection(hostSettings().keys.toSet()));
+      // 5.0.1: spMode absent ho toh partySound spMode:0 synthesize karta hai.
+      expect(wire.keys.toSet(), {...AudioLab.partyKeys.intersection(hostSettings().keys.toSet()), 'spMode'});
+      expect(wire['spMode'], 0);
       for (final k in ['keepPitch', 'gapless', 'fadeMs', 'f32', 'custom']) {
         expect(wire.containsKey(k), isFalse, reason: k);
       }

@@ -183,7 +183,12 @@ class GlassBox extends StatelessWidget {
   /// Surface hil raha hai (floating bar fold): live blur band (budget),
   /// tint wahi rehta hai, settle par blur ease-in se wapas.
   final bool moving;
-  const GlassBox({super.key, required this.child, required this.radius, this.tint, this.shadow = true, this.blur = 18, this.liquid = false, this.fadeBottom = false, this.moving = false});
+
+  /// 5.0.1 lite: tint itna opaque hai ki peeche ka blur dikhta hi
+  /// nahi (nav/search ~91% solid) — live BackdropFilter ka kharcha
+  /// bilkul band, tint/sheen/edge waisa hi.
+  final bool lite;
+  const GlassBox({super.key, required this.child, required this.radius, this.tint, this.shadow = true, this.blur = 18, this.liquid = false, this.fadeBottom = false, this.moving = false, this.lite = false});
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -206,7 +211,7 @@ class GlassBox extends StatelessWidget {
     // Blur budget: full-width header (scroll ke neeche) halka sigma,
     // hilti surface par bilkul nahi, baaki par cap.
     final base = fadeBottom ? GlassBudget.headerSigma : GlassBudget.cap(blur);
-    final sigma = moving ? 0.0 : (GlassPerf.light.value ? base * 0.3 : base);
+    final sigma = (moving || lite) ? 0.0 : (GlassPerf.light.value ? base * 0.3 : base);
     // 1.4.1 fix: the tint and the light sheen are two layers. They used to be
     // one BoxDecoration with both a colour and a gradient, and a gradient
     // replaces the colour, so with Liquid glass on the bars (mini player, tab

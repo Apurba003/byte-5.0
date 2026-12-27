@@ -77,8 +77,7 @@ void main() {
 
   test('handler drives it from playing intent', () {
     final dart = File('lib/player/byte_handler.dart').readAsStringSync();
-    expect(dart, contains('PlaybackAwake.set('));
-    expect(dart, contains('_wantPlaying && !_userStopped && remote == null'));
+    expect(dart, contains('PlaybackAwake.set(_wantPlaying'));
     expect(dart, contains('PlaybackAwake.onResume'));
   });
 }

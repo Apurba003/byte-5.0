@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
@@ -11,7 +12,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../core/models.dart';
 import '../core/streams.dart';
-import '../data/downloads.dart' show fetchToFile;
+import '../data/downloads.dart' show BackgroundFetchBudget, fetchToFile, fetchToFileRateCap;
 import '../data/library.dart';
 import '../data/settings.dart';
 import 'analysis.dart';
@@ -66,7 +67,19 @@ class AutomixService extends ChangeNotifier {
   AudioQuality Function()? fetchQuality;
 
   /// Downloads a stream into a file (tests swap it).
-  Future<void> Function(Uri url, File out, int? total, String? userAgent) fetch = (u, f, t, ua) => fetchToFile(u, f, t, ua, (_) {});
+  // 5.0.1: Automix fetch cap 8 KB/s jab gaana baj raha ho (policy
+  // pause -1 waisa hi); kuch na baj raha ho toh full speed.
+  Future<void> Function(Uri url, File out, int? total, String? userAgent) fetch = (u, f, t, ua) => fetchToFile(
+    u,
+    f,
+    t,
+    ua,
+    (_) {},
+    rateCap: () {
+      final c = fetchToFileRateCap?.call() ?? 0;
+      return c < 0 ? -1 : (c == 0 ? 0 : math.min(c, 8 * 1024));
+    },
+  );
 
   /// Where fetched songs are kept (tests swap it).
   Future<Directory> Function() cacheDir = () async => Directory('${(await getTemporaryDirectory()).path}/automix');
@@ -81,8 +94,7 @@ class AutomixService extends ChangeNotifier {
   final Map<String, Future<AutomixTrack>> _inflight = {};
   final Set<String> _failedAnalysis = {};
 
-  AutomixService({required this.resolver, required this.library, required this.settings, PcmDecoder? decoder})
-    : decoder = decoder ?? PlatformPcmDecoder();
+  AutomixService({required this.resolver, required this.library, required this.settings, PcmDecoder? decoder}) : decoder = decoder ?? PlatformPcmDecoder();
 
   Future<void> open() async {
     try {
@@ -173,6 +185,10 @@ class AutomixService extends ChangeNotifier {
   }
 
   Future<String> _fetch(Item it, bool preferMp4) async {
+    // 5.0.1: resolve bhi background competition hai — policy pause
+    // (bajta gaana, buffer <60 s) ho toh resolve bhi ruke. Fetch
+    // pehle se fetchToFile cap ke andar tha, resolve nahi tha.
+    await BackgroundFetchBudget.waitIfPaused(() => fetchToFileRateCap?.call() ?? 0);
     final s = await resolver.resolve(it.id, fetchQuality?.call() ?? settings.wifiQuality, preferMp4: preferMp4, probe: false);
     final dir = await cacheDir();
     await dir.create(recursive: true);

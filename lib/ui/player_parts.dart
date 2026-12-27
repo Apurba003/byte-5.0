@@ -1248,26 +1248,29 @@ class _OutputQualitySectionState extends State<_OutputQualitySection> {
                   key: const ValueKey('output-auto-upgrade'),
                 ),
                 const Divider(color: Colors.white12),
+                // 5.0.1: bit-perfect/USB sirf Android app mein asal;
+                // baaki (browser/iPhone/computer) grey + sach note.
                 toggle(
                   'Bit-perfect USB output',
                   onWeb
-                      ? 'Not available in the browser — use the phone app with a USB DAC'
+                      ? 'Not available in the browser — use the Android app with a USB DAC'
                       : ios
                       ? 'iPhone sends USB audio at the DAC rate by itself; no switch needed'
+                      : !onAndroid
+                      ? 'Android app only (USB DAC, Android 14+)'
                       : usb
                       ? 'USB DAC connected: audio goes untouched, phone volume and effects stop'
                       : 'Needs a USB DAC (Android 14+). Saved now, applies when one connects',
-                  st.bitPerfect && !onWeb && !ios,
-                  onWeb || ios ? null : (v) => st.bitPerfect = v,
+                  onAndroid && st.bitPerfect,
+                  onAndroid ? (v) => st.bitPerfect = v : null,
                   key: const ValueKey('output-bit-perfect'),
                 ),
-                if (!onWeb && !ios)
-                  toggle(
-                    'Use the USB DAC when connected',
-                    'Plays at your DAC\'s own best sample rate',
-                    st.preferUsbDac,
-                    (v) => st.preferUsbDac = v,
-                  ),
+                toggle(
+                  'Use the USB DAC when connected',
+                  onAndroid ? 'Plays at your DAC\'s own best sample rate' : 'Android app only: yaha system khud output rate chunta hai',
+                  onAndroid && st.preferUsbDac,
+                  onAndroid ? (v) => st.preferUsbDac = v : null,
+                ),
                 ListTile(
                   contentPadding: EdgeInsets.zero,
                   dense: true,
@@ -1498,7 +1501,8 @@ List<PipeStage> audioPipeline() {
   final info = s.route.info;
   // addons say what they serve; files on the phone are read from their own header
   final fmt = it == null ? null : (s.addons.formats[it.id] ?? (it.isOnPhone ? AudioFormats.cached(it.id.substring(6)) : null));
-  final outRate = info.sampleRate ?? 48000;
+  // 5.0.1 sach: output rate pata na ho toh null ('—'), fake 48 kHz nahi.
+  final outRate = info.sampleRate;
   String source;
   String format;
   int? srcRate;
@@ -1509,7 +1513,7 @@ List<PipeStage> audioPipeline() {
   String? bitrate;
   if (fmt != null) {
     source = it!.isOnPhone ? 'This phone' : 'Addon';
-    format = [(fmt.codec ?? '').toUpperCase(), ?fmt.badge].join(' · ');
+    format = [if (fmt.codec != null && fmt.codec!.isNotEmpty) fmt.codec!.toUpperCase(), ?fmt.badge].join(' · ');
     srcRate = fmt.sampleRate;
     bits = fmt.bitDepth;
     ch = fmt.channels;
@@ -1521,7 +1525,7 @@ List<PipeStage> audioPipeline() {
     source = s.library.isDownloaded(it?.id ?? '') ? 'Download' : 'Online';
     format = st.qualityLabel;
     srcRate = st.sampleRate; // pata na ho toh null, fake 48 kHz nahi
-    bitrate = '${(st.bitrate / 1000).round()} kbps';
+    if (st.bitrate != null) bitrate = '${(st.bitrate! / 1000).round()} kbps'; // pata na ho toh guess nahi
   } else {
     source = it == null ? '—' : 'Loading…';
     format = '—';
@@ -1550,24 +1554,32 @@ List<PipeStage> audioPipeline() {
       ('Decoder Name', format == '—' ? '—' : '${onWeb ? 'Browser' : 'System'} media decoder ($format)'),
     ]),
     PipeStage('Resampler', Icons.swap_horiz_rounded, [
-      ('I/O Rate', '${rate == null ? '—' : _khz(rate)} → ${_khz(outRate)}'),
-      ('Type', rate == null ? '—' : (rate == outRate ? 'Pass-through' : 'System resampler')),
+      ('I/O Rate', '${rate == null ? '—' : _khz(rate)} → ${outRate == null ? '—' : _khz(outRate)}'),
+      ('Type', rate == null || outRate == null ? '—' : (rate == outRate ? 'Pass-through' : 'System resampler')),
     ]),
-    PipeStage('DSP', Icons.tune_rounded, [('PCM Format', '16-bit PCM'), ('Effects', dsp.isEmpty ? 'None' : dsp.join(', '))]),
+    // PCM format sirf Android par pata hai; baaki '—' (guess nahi).
+    PipeStage('DSP', Icons.tune_rounded, [('PCM Format', _pcmMode()), ('Effects', dsp.isEmpty ? 'None' : dsp.join(', '))]),
     PipeStage('Output', Icons.speaker_rounded, [
       ('Device', '${info.label} · ${info.outputKind}'),
-      ('Sample Rate', _khz(outRate)),
+      ('Sample Rate', outRate == null ? '—' : _khz(outRate)),
       if (info.framesPerBuffer != null) ('Buffer', '${info.framesPerBuffer} frames'),
-      ('Mode', s.settings.bitPerfect && info.outputType == 'usb' ? 'Bit-perfect' : '16-bit'),
+      ('Mode', _pcmMode()),
     ]),
   ];
 }
 
-String pipelineSummary() {
+/// Output PCM mode sach se: bit-perfect/32-bit float/16-bit sirf
+/// Android app par pata hai, baaki jagah '—' (5.0.1, guess nahi).
+String _pcmMode() {
   final s = Services.i;
-  final info = s.route.info;
-  final mode = s.settings.bitPerfect && info.outputType == 'usb' ? 'Bit-perfect' : '16-bit';
-  return '$mode · ${_khz(info.sampleRate ?? 48000)}';
+  if (!onAndroid) return '—';
+  if (s.settings.bitPerfect && s.route.info.outputType == 'usb') return 'Bit-perfect';
+  return s.lab.float32 ? '32-bit float' : '16-bit';
+}
+
+String pipelineSummary() {
+  final info = Services.i.route.info;
+  return '${_pcmMode()} · ${info.sampleRate == null ? '—' : _khz(info.sampleRate!)}';
 }
 
 Future<void> showPipelineDialog(BuildContext context) => showByteDialog<void>(
@@ -2224,7 +2236,7 @@ Future<void> showSongInfo(BuildContext context, Item it) {
               row('Album', it.album),
               FutureBuilder<String?>(future: year, builder: (_, y) => row('Released', y.data)),
               row('Length', it.durationSec == null ? null : fmtDuration(it.durationSec)),
-              if (stream != null) row('Stream', '${stream.isMp4 ? 'AAC' : 'Opus'} · ${(stream.bitrate / 1000).round()} kbps'),
+              if (stream != null) row('Stream', stream.bitrate == null ? stream.codecLabel : '${stream.codecLabel} · ${(stream.bitrate! / 1000).round()} kbps'),
               const SizedBox(height: 10),
               const Text(
                 'You',

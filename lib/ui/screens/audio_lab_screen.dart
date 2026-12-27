@@ -916,12 +916,12 @@ class LabEffectsScreen extends StatelessWidget {
               },
               lab.reverbOn && caps.reverb ? lab.applyReverbPreset : null,
             ),
-            _Slider('Mix', lab.rv('mix'), 0, 1, _pct, (v) => lab.setRv('mix', v), enabled: lab.reverbOn),
-            _Slider('Room size', lab.rv('size'), 0, 1, _pct, (v) => lab.setRv('size', v), enabled: lab.reverbOn),
-            _Slider('Damping', lab.rv('damping'), 0, 1, _pct, (v) => lab.setRv('damping', v), enabled: lab.reverbOn),
-            _Slider('Wet', lab.rv('wet'), 0, 1, _pct, (v) => lab.setRv('wet', v), enabled: lab.reverbOn),
-            _Slider('Dry', lab.rv('dry'), 0, 1, _pct, (v) => lab.setRv('dry', v), enabled: lab.reverbOn),
-            _Slider('Spread', lab.rv('width'), 0, 1, _pct, (v) => lab.setRv('width', v), enabled: lab.reverbOn),
+            _Slider('Mix', lab.rv('mix'), 0, 1, _pct, (v) => lab.setRv('mix', v), enabled: lab.reverbOn && caps.reverb),
+            _Slider('Room size', lab.rv('size'), 0, 1, _pct, (v) => lab.setRv('size', v), enabled: lab.reverbOn && caps.reverb),
+            _Slider('Damping', lab.rv('damping'), 0, 1, _pct, (v) => lab.setRv('damping', v), enabled: lab.reverbOn && caps.reverb),
+            _Slider('Wet', lab.rv('wet'), 0, 1, _pct, (v) => lab.setRv('wet', v), enabled: lab.reverbOn && caps.reverb),
+            _Slider('Dry', lab.rv('dry'), 0, 1, _pct, (v) => lab.setRv('dry', v), enabled: lab.reverbOn && caps.reverb),
+            _Slider('Spread', lab.rv('width'), 0, 1, _pct, (v) => lab.setRv('width', v), enabled: lab.reverbOn && caps.reverb),
             _Slider(
               'Pre-delay',
               lab.rv('preDelay'),
@@ -929,7 +929,7 @@ class LabEffectsScreen extends StatelessWidget {
               100,
               (v) => '${v.round()} ms',
               (v) => lab.setRv('preDelay', v.roundToDouble()),
-              enabled: lab.reverbOn,
+              enabled: lab.reverbOn && caps.reverb,
             ),
           ],
         ),
@@ -976,7 +976,15 @@ class LabEffectsScreen extends StatelessWidget {
                   child: TextButton(onPressed: () => lab.loudBassManualDb = null, child: const Text('Bass auto (boost ke saath badhe)')),
                 ),
               ),
-            _Slider('Compression', lab.loudComp, 0, 1, _pct, (v) => lab.loudComp = v, enabled: lab.loudOn && caps.loudness && caps.eq),
+            // 5.0.1: compression (MBC) sirf Android/Linux par asal hai;
+            // web/iPhone tap par boost+bass+limiter hai, MBC nahi —
+            // slider waha grey + sach note, dummy nahi.
+            _Slider('Compression', lab.loudComp, 0, 1, _pct, (v) => lab.loudComp = v, enabled: lab.loudOn && caps.compression),
+            if (caps.loudness && !caps.compression)
+              const Padding(
+                padding: EdgeInsets.fromLTRB(16, 0, 16, 10),
+                child: Text('Compression yaha nahi lagta: is player par boost, bass aur limiter guard hai, multiband compression Android/Linux app mein hai.'),
+              ),
           ],
         ),
         // 4.0 Spatial Audio: mid-side widening + Haas + halka room.
@@ -1071,7 +1079,7 @@ class LabEffectsScreen extends StatelessWidget {
                 },
                 lab.crossfeedOn && caps.crossfeed ? (s) => lab.crossfeedStrength = s : null,
               ),
-              _Slider('Head shadow', lab.crossfeedHz, 300, 2000, _hz, (v) => lab.crossfeedHz = v.roundToDouble(), enabled: lab.crossfeedOn),
+              _Slider('Head shadow', lab.crossfeedHz, 300, 2000, _hz, (v) => lab.crossfeedHz = v.roundToDouble(), enabled: lab.crossfeedOn && caps.crossfeed),
               _Slider(
                 'Crossfeed level',
                 lab.crossfeedDb,
@@ -1079,9 +1087,9 @@ class LabEffectsScreen extends StatelessWidget {
                 -1,
                 _db,
                 (v) => lab.crossfeedDb = (v * 2).roundToDouble() / 2,
-                enabled: lab.crossfeedOn,
+                enabled: lab.crossfeedOn && caps.crossfeed,
               ),
-              _Slider('Amount', lab.crossfeedAmount, 0, 1, _pct, (v) => lab.crossfeedAmount = v, enabled: lab.crossfeedOn),
+              _Slider('Amount', lab.crossfeedAmount, 0, 1, _pct, (v) => lab.crossfeedAmount = v, enabled: lab.crossfeedOn && caps.crossfeed),
             ],
           ],
         ),
@@ -1440,22 +1448,30 @@ class LabAudioPassScreen extends StatelessWidget {
         const GroupLabel('Options'),
         GroupCard(
           children: [
-            if (!onWeb)
-              _sw('Use the USB DAC when connected', 'Plays at your DAC\'s own best rate', st.preferUsbDac, (v) => st.preferUsbDac = v),
+            // 5.0.1: USB DAC / 32-bit float / bit-perfect asal mein
+            // sirf Android app mein lagte hain; baaki jagah grey +
+            // sach note, dummy toggle nahi.
+            _sw(
+              'Use the USB DAC when connected',
+              onAndroid ? 'Plays at your DAC\'s own best rate' : 'Android app only: yaha system khud output rate chunta hai',
+              onAndroid && st.preferUsbDac,
+              onAndroid ? (v) => st.preferUsbDac = v : null,
+            ),
             _sw(
               'Hi-res output (32-bit float)',
-              'More headroom through Byte\'s effects. Applies from the next app start. Skip silence doesn\'t work while it\'s on',
-              lab.float32,
-              (v) => lab.float32 = v,
+              onAndroid
+                  ? 'More headroom through Byte\'s effects. Applies from the next app start. Skip silence doesn\'t work while it\'s on'
+                  : 'Android app only: yaha 32-bit float output nahi milta',
+              onAndroid && lab.float32,
+              onAndroid ? (v) => lab.float32 = v : null,
               key: const ValueKey('pass-float'),
             ),
-            if (!onWeb)
-              _sw(
-                'Bit-perfect passthrough',
-                'USB DAC only (Android 14+): no mixing, no effects, phone volume fixed',
-                st.bitPerfect,
-                (v) => st.bitPerfect = v,
-              ),
+            _sw(
+              'Bit-perfect passthrough',
+              onAndroid ? 'USB DAC only (Android 14+): no mixing, no effects, phone volume fixed' : 'Android app only (USB DAC, Android 14+)',
+              onAndroid && st.bitPerfect,
+              onAndroid ? (v) => st.bitPerfect = v : null,
+            ),
             const GroupRow(
               icon: Icons.lock_outline_rounded,
               title: 'Exclusive own resampler',

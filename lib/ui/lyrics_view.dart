@@ -3,7 +3,7 @@ import 'motion.dart';
 import 'dart:math' as math;
 import 'dart:ui';
 
-import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
@@ -490,10 +490,12 @@ class LyricsPace {
   /// True while the per-frame ticker runs.
   bool get perFrame => ticker.isActive;
 
-  /// Computers (Windows / Linux): while a song plays, the lyrics move 30
-  /// times a second on a timer instead of on every screen refresh (60–144 on
-  /// laptops), which halves or quarters the drawing work. 0 = every frame.
-  static int playingStepMs = !kIsWeb && (defaultTargetPlatform == TargetPlatform.windows || defaultTargetPlatform == TargetPlatform.linux) ? 33 : 0;
+  /// 5.0.1: sab platform par bajte gaane ke lyrics 30 baar/second
+  /// (33 ms timer), har screen refresh (60-144 Hz) par nahi — word
+  /// fill 30 fps par bhi smooth padhta hai, drawing kaam aadha.
+  /// Glide/custom clock busy ho toh per-frame ticker phir bhi chalta
+  /// hai. 0 = every frame (tests).
+  static int playingStepMs = 33;
   int _pollMs = 0;
 
   /// Call at the end of every tick (ticker or timer).
@@ -619,6 +621,7 @@ class _RoundTool extends StatelessWidget {
         child: LiquidGlass(
           radius: BorderRadius.circular(22),
           dark: true,
+          lite: true, // 5.0.1: chhota tool button, live blur budget se bahar
           tint: on ? Colors.white : null,
           child: SizedBox(
             width: 44,
@@ -1159,9 +1162,9 @@ class _LineView extends StatelessWidget {
     final d = selected == null ? distance.abs() : (selected! ? 0 : 2);
     final opacity = isActive ? 1.0 : (blurOff ? 0.55 : (distance < 0 ? 0.30 : math.max(0.22, 0.48 - d * 0.05)));
     // 1.4.1 (reference): the next line stays sharp, lines further away blur more
-    // Blur budget: sirf paas wali 2 lines blur (d=2,3), door wali sirf
-    // fade — har line ka ImageFiltered periodic jank tha.
-    final blur = isActive || blurOff || d <= 1 || d >= 4 ? 0.0 : math.min((d - 1) * 0.9, 1.8);
+    // 5.0.1 blur budget: sirf d=2 wali line blur (sigma 0.9), baaki
+    // sirf fade — har line ka ImageFiltered periodic jank tha.
+    final blur = isActive || blurOff || d != 2 ? 0.0 : 0.9;
     // "line\ntranslation" (translate on): the translation sits under the line, smaller and grey.
     final nl = line.text.indexOf('\n');
     final mainText = nl < 0 ? line.text : line.text.substring(0, nl);
@@ -1262,9 +1265,12 @@ class _LineView extends StatelessWidget {
             alignment: Alignment.centerLeft,
             duration: d <= 4 ? ByteMotion.dur(context, const Duration(milliseconds: 550)) : Duration.zero,
             curve: ByteMotion.bouncy,
+            // 5.0.1: blur sigma animate nahi hota — tween har frame
+            // ImageFiltered dobara banata tha; sigma seedha lagta hai,
+            // opacity/scale ka naram badlaav look sambhal leta hai.
             child: TweenAnimationBuilder<double>(
               tween: Tween(end: blur),
-              duration: d <= 4 ? ByteMotion.dur(context, const Duration(milliseconds: 450)) : Duration.zero,
+              duration: Duration.zero,
               builder: (context, b, child) => b < 0.05
                   ? child!
                   : ImageFiltered(

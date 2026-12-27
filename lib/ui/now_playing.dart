@@ -402,6 +402,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> with SingleTickerPr
                                           key: const ValueKey('lyrics-full-controls'),
                                           radius: const BorderRadius.all(Radius.circular(32)),
                                           dark: true,
+                                          lite: true, // 5.0.1: hilte lyrics ke upar live blur nahi
                                           child: Padding(
                                             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                                             child: Row(
@@ -814,6 +815,7 @@ class _LyricsArea extends StatelessWidget {
                   child: const LiquidGlass(
                     radius: BorderRadius.all(Radius.circular(20)),
                     dark: true,
+                    lite: true, // 5.0.1: chhota pill, live blur budget se bahar
                     child: SizedBox(width: 40, height: 40, child: Icon(Icons.my_location_rounded, size: 20, color: Colors.white)),
                   ),
                 ),

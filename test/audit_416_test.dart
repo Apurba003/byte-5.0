@@ -137,8 +137,8 @@ void main() {
     });
   });
 
-  group('chunked pipeline', () {
-    test('agla piece peeche fetch hota hai, bytes order mein poore', () async {
+  group('chunked sequential streaming (5.0.1)', () {
+    test('ek piece ek baar, bytes order mein poore, sub-chunk emit', () async {
       final body = Uint8List.fromList(List.generate(600000, (i) => (i * 17 + 3) & 0xff));
       var inFlight = 0;
       var maxInFlight = 0;
@@ -171,8 +171,9 @@ void main() {
         got.add(d);
       }
       expect(got.takeBytes(), body, reason: 'koi gap/repeat nahi');
-      expect(maxInFlight, greaterThanOrEqualTo(2),
-          reason: 'agla piece pipeline mein pehle se fetch ho raha tha');
+      // 5.0.1: parallel pipeline slow net par current piece ki
+      // speed aadhi kar deta tha; ab sequential streaming pieces.
+      expect(maxInFlight, 1, reason: 'sequential: ek request ek baar');
     });
   });
 }

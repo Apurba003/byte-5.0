@@ -89,11 +89,11 @@ class Settings extends ChangeNotifier {
   bool get preferLossless => _get('preferLossless', true);
   set preferLossless(bool v) => _set('preferLossless', v);
 
-  /// 4.0.4 quality upgrade (default ON): gaana fast start (adaptive
-  /// cap), buffer healthy + stable play par behtar source mile toh
-  /// wahi spot se bina rukawat upgrade. Off = jo quality shuru
-  /// hui wahi poora gaana.
-  bool get qualityUpgrade => _get('qualityUpgrade', true);
+  /// 5.0.1 quality upgrade (default OFF, stutter-first): mid-song
+  /// source switch khud ek pause/reload hai — earned cap agle
+  /// gaane se lagega, bajta gaana kabhi nahi rukega. User khud on
+  /// kare toh hi mid-song upgrade (web par phir bhi kabhi nahi).
+  bool get qualityUpgrade => _get('qualityUpgrade', false);
   set qualityUpgrade(bool v) => _set('qualityUpgrade', v);
 
   /// 0 = no blend (a short silence between songs, 1.4.5), up to 12 s of overlap.

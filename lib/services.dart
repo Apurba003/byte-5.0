@@ -1,4 +1,5 @@
 import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
 import 'automix/automix_service.dart';
@@ -36,8 +37,11 @@ import 'cast/cast_relay.dart';
 import 'data/addons.dart';
 import 'data/smb_source.dart';
 import 'player/audio_route.dart';
+
 import 'package:just_audio/just_audio.dart' show AudioSource;
+
 import 'dart:io' show File, Platform;
+
 import 'data/usage.dart';
 import 'player/byte_handler.dart';
 import 'data/cloud_sync.dart';
@@ -65,7 +69,11 @@ class ConnectOutput implements RemoteOutput {
   }
 
   @override
-  Duration? get remoteDuration { final d = _now?.item?.durationSec; return d == null ? null : Duration(seconds: d); }
+  Duration? get remoteDuration {
+    final d = _now?.item?.durationSec;
+    return d == null ? null : Duration(seconds: d);
+  }
+
   String get _target => s.sync.activeDeviceId.value ?? '';
   @override
   Future<void> load(Item it, {Duration? startAt}) async {
@@ -96,6 +104,7 @@ class ConnectOutput implements RemoteOutput {
     }
     await s.sync.sendCommand(_target, 'play');
   }
+
   @override
   Future<void> remotePause() => s.sync.sendCommand(_target, 'pause');
   @override
@@ -228,8 +237,7 @@ class Services {
     resolver.preferAtmos = () => settings.dolbyAtmos && route.info.atmos;
     // 4.0.4: addon bhi per-network ceiling maane — pehle mobile
     // data par bhi Wi-Fi quality (lossless) maangta tha.
-    addons.quality = () =>
-        player.onWifi ? settings.wifiQuality : settings.mobileQuality;
+    addons.quality = () => player.onWifi ? settings.wifiQuality : settings.mobileQuality;
     addons.preferLossless = () => settings.preferLossless;
     matchToleranceSec = settings.trackLengthTolerance;
     settings.addListener(() => matchToleranceSec = settings.trackLengthTolerance);
@@ -311,7 +319,9 @@ class Services {
   CloudSync get sync => _sync ??= CloudSync(
     backendFor: () => SupabaseSyncBackend(cloud.client),
     deviceId: settings.deviceId,
-    platform: kIsWeb ? 'Web' : (defaultTargetPlatform == TargetPlatform.iOS ? 'iPhone' : (defaultTargetPlatform == TargetPlatform.windows ? 'Windows' : 'Android')),
+    platform: kIsWeb
+        ? 'Web'
+        : (defaultTargetPlatform == TargetPlatform.iOS ? 'iPhone' : (defaultTargetPlatform == TargetPlatform.windows ? 'Windows' : 'Android')),
     deviceName: () {
       final n = route.info.deviceName;
       if (n.isNotEmpty && n != 'This phone') return n;
@@ -349,31 +359,36 @@ class Services {
     // hamesha ke liye miss ho jata tha — app khulte hi yeh phone
     // controller banta hi nahi tha aur gaana yahi baj jata tha.
     sync.onConnectCommand = (cmd) {
-      // Playback kahin aur transfer ho chuka hai aur yeh device ab
-      // controller hai: der se aaya purana command yaha gaana na
-      // chala de (do jagah awaaz). Pause phir bhi chalega.
-      if (sync.isController && cmd.action != 'pause') return;
-      unawaited(() async {
-        switch (cmd.action) {
-          case 'play_items':
-            if (cmd.items.isNotEmpty) {
-              await player.playItems(cmd.items, start: cmd.index, startPaused: !cmd.playing);
-              if (cmd.position > const Duration(seconds: 2)) await player.seek(cmd.position);
+      // 5.0.1 receiver serial queue: commands ek-ek karke order
+      // mein chalein — pehle sab parallel unawaited the, play_items
+      // ke load ke beech pause/next aakar ulta asar kar deta tha.
+      // Controller check execution ke time hota hai (queue mein
+      // rukte hue transfer ho gaya ho toh drop, pause chalega).
+      _cmdChain = _cmdChain
+          .then((_) async {
+            if (sync.isController && cmd.action != 'pause') return;
+            switch (cmd.action) {
+              case 'play_items':
+                if (cmd.items.isNotEmpty) {
+                  await player.playItems(cmd.items, start: cmd.index, startPaused: !cmd.playing);
+                  if (cmd.position > const Duration(seconds: 2)) await player.seek(cmd.position);
+                }
+              case 'play':
+                await player.play();
+              case 'pause':
+                await player.pause();
+              case 'next':
+                await player.skipToNext();
+              case 'prev':
+                await player.skipToPrevious();
+              case 'seek':
+                await player.seek(cmd.position);
+              case 'volume':
+                if (cmd.volume != null) player.setAppVolume(cmd.volume!);
             }
-          case 'play':
-            await player.play();
-          case 'pause':
-            await player.pause();
-          case 'next':
-            await player.skipToNext();
-          case 'prev':
-            await player.skipToPrevious();
-          case 'seek':
-            await player.seek(cmd.position);
-          case 'volume':
-            if (cmd.volume != null) player.setAppVolume(cmd.volume!);
-        }
-      }());
+          })
+          .catchError((_) {});
+      unawaited(_cmdChain);
     };
     sync.activeDeviceId.addListener(() => unawaited(_connectModeChanged()));
     sync.remoteNow.addListener(_connectViewChanged);
@@ -447,6 +462,8 @@ class Services {
 
   ConnectOutput? _connectOut;
   bool _connectSwitching = false;
+  bool _connectModeAgain = false;
+  Future<void> _cmdChain = Future<void>.value();
 
   /// Remote ka asal position abhi (baj raha ho toh aage badha hua).
   Duration get _remotePos {
@@ -460,37 +477,46 @@ class Services {
   /// Active device badla: controller bano (yaha chup, control waha)
   /// ya active bano (yaha bajao). Cast chal raha ho toh haath nahi.
   Future<void> _connectModeChanged() async {
-    if (player.remote != null && player.remote is! ConnectOutput) return;
-    // Listener + seedha call ek saath aayein toh resume do baar na ho
-    // (gaana restart ho jata tha).
-    if (_connectSwitching) return;
+    // 5.0.1 drop-guard loop-until-stable: switch chalte hue active
+    // device phir badal jaye toh woh change drop nahi hota — loop
+    // dobara chalke aakhri state par settle hota hai. Pehle guard
+    // dusri call ko phenk deta tha aur device galat mode mein
+    // atka rehta tha.
+    if (_connectSwitching) {
+      _connectModeAgain = true;
+      return;
+    }
     _connectSwitching = true;
     try {
-      if (sync.isController) {
-        _connectOut ??= ConnectOutput(this);
-        if (player.remote == null) {
-          player.remote = _connectOut;
-          await player.pauseLocalForRemote();
-        }
-        _connectViewChanged();
-      } else if (sync.isActiveDevice) {
-        if (player.remote is ConnectOutput) {
-          // Transfer yaha aaya: wahi gaana, wahi jagah se yaha bajao.
-          final now = sync.remoteNow.value;
-          player.remote = null;
-          if (player.current.value != null) {
-            await player.resumeLocalAfterRemote(_remotePos, play: now?.playing ?? true);
-          } else if (now?.item != null) {
-            await player.playItems(now!.items, start: now.index, startPaused: !now.playing);
-            if (_remotePos > const Duration(seconds: 2)) await player.seek(_remotePos);
+      do {
+        _connectModeAgain = false;
+        if (player.remote != null && player.remote is! ConnectOutput) break;
+        if (sync.isController) {
+          _connectOut ??= ConnectOutput(this);
+          if (player.remote == null) {
+            player.remote = _connectOut;
+            await player.pauseLocalForRemote();
           }
+          _connectViewChanged();
+        } else if (sync.isActiveDevice) {
+          if (player.remote is ConnectOutput) {
+            // Transfer yaha aaya: wahi gaana, wahi jagah se yaha bajao.
+            final now = sync.remoteNow.value;
+            player.remote = null;
+            if (player.current.value != null) {
+              await player.resumeLocalAfterRemote(_remotePos, play: now?.playing ?? true);
+            } else if (now?.item != null) {
+              await player.playItems(now!.items, start: now.index, startPaused: !now.playing);
+              if (_remotePos > const Duration(seconds: 2)) await player.seek(_remotePos);
+            }
+          }
+        } else if (player.remote is ConnectOutput) {
+          // Sign-out / koi active device nahi: controller mode chhodo,
+          // warna har tap ek khaali target ko command bhejta rehta tha
+          // aur yaha kabhi awaaz nahi aati thi. Gaana khud nahi chalega.
+          player.remote = null;
         }
-      } else if (player.remote is ConnectOutput) {
-        // Sign-out / koi active device nahi: controller mode chhodo,
-        // warna har tap ek khaali target ko command bhejta rehta tha
-        // aur yaha kabhi awaaz nahi aati thi. Gaana khud nahi chalega.
-        player.remote = null;
-      }
+      } while (_connectModeAgain);
     } finally {
       _connectSwitching = false;
     }

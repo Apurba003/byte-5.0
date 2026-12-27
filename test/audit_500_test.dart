@@ -25,12 +25,12 @@ AudioStream stream(String mime, int bitrate) => AudioStream(
 
 void main() {
   test(
-    '5.0.0+500, credit Apurba Laskar, base-href /byte-5.0/, logo same files',
+    '5.0.1+501, credit Apurba Laskar, base-href /byte-5.0/, logo same files',
     () {
-      expect(Brand.version, '5.0.0');
+      expect(Brand.version, '5.0.1');
       expect(Brand.owner, 'Apurba Laskar');
       expect(Brand.copyright, contains('Apurba Laskar'));
-      expect(src('pubspec.yaml'), contains('version: 5.0.0+500'));
+      expect(src('pubspec.yaml'), contains('version: 5.0.1+501'));
       expect(src('pubspec.yaml'), contains('Apurba Laskar'));
       expect(
         src('.github/workflows/pages.yml'),
@@ -52,13 +52,14 @@ void main() {
       'Boost slider ghumaya = explicit, web graph route karega (dummy nahi)',
       () {
         final lab = AudioLab()..openForTest({});
-        expect(lab.loudOn, isTrue, reason: 'default on');
+        expect(lab.loudOn, isFalse, reason: '5.0.1 clean default off');
         expect(lab.loudOnExplicit, isFalse);
         expect(
           WebSoundBackend.ownsGraph(lab),
           isFalse,
-          reason: 'default graph route nahi (lock-screen plain)',
+          reason: 'clean default graph route nahi (lock-screen plain)',
         );
+        lab.loudOn = true; // user khud on kare, phir slider
         lab.loudBoost = 7;
         expect(
           lab.loudOnExplicit,
@@ -75,7 +76,7 @@ void main() {
     );
 
     test('Bass slider alag: boost se independent, mode par auto wapas', () {
-      final lab = AudioLab()..openForTest({});
+      final lab = AudioLab()..openForTest({})..loudOn = true;
       lab.loudBoost = 2;
       lab.loudBassManualDb = 3.5;
       expect(lab.loudBassDb, 3.5);
@@ -228,9 +229,14 @@ void main() {
 
   group('normal sound saaf + sound/bass/loudness alag option', () {
     test(
-      'default normal chain: limiter on, net peak ceiling ke andar, gain cap',
+      'clean default chain saaf, loud on = limiter + ceiling/gain cap',
       () {
         final lab = AudioLab()..openForTest({});
+        expect(lab.loudOn, isFalse);
+        expect(lab.spatialMode, SpatialMode.off);
+        expect(lab.nativeConfig()['inputGain'], 0);
+        expect(lab.nativeConfig()['limiterOn'], isFalse);
+        lab.loudOn = true;
         final cfg = lab.nativeConfig();
         expect(cfg['limiterOn'], isTrue);
         expect(cfg['limiterThreshold'], -3.0);

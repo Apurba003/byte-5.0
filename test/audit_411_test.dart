@@ -33,7 +33,7 @@ class _RealHttpOverrides extends HttpOverrides {}
 void main() {
   group('loudness max-safe, bass proportional, limiter guard sab platform', () {
     test('Max mode +7 dB, comp 0.45, bass cap +3.5, limiter -3/20', () {
-      final lab = AudioLab()..openForTest({});
+      final lab = AudioLab()..openForTest({})..loudOn = true;
       expect(lab.loudBoost, 4.5, reason: '4.0.3 default Punchy naram');
       expect(lab.loudBassDb, closeTo(2.475, 0.001), reason: 'bass boost ke 55% proportional');
       lab.loudMode = LoudMode.max;
@@ -50,7 +50,7 @@ void main() {
     });
 
     test('Linux mpv: bass shelf compressor/limiter se pehle, limit 0.71', () {
-      final lab = AudioLab()..openForTest({})..loudMode = LoudMode.max;
+      final lab = AudioLab()..openForTest({})..loudOn = true..loudMode = LoudMode.max;
       final g = mpvFilterGraph(lab);
       expect(g, contains('lowshelf=f=100'));
       expect(g, contains('g=3.50'));
@@ -75,7 +75,7 @@ void main() {
     test('iPhone: loudness caps on, tap ko boost+bass+preamp, native limiter', () async {
       expect(SoundCaps.ios.loudness, isTrue, reason: 'iPhone loudness dummy nahi');
       expect(SoundCaps.ios.skippedIn({'ldOn': true}), isNot(contains('loudness')));
-      final lab = AudioLab()..openForTest({})..loudMode = LoudMode.max;
+      final lab = AudioLab()..openForTest({})..loudOn = true..loudMode = LoudMode.max;
       expect(IosSoundBackend.boostFor(lab), 6, reason: 'tap boost cap +6');
       final gains = IosSoundBackend.gainsFor(lab);
       expect(gains.first, greaterThan(1.5), reason: 'proportional bass tap gains mein');
@@ -186,7 +186,7 @@ void main() {
       expect(st.wifiQuality, AudioQuality.lossless);
       expect(st.mobileQuality, AudioQuality.lossless);
       expect(st.downloadQuality, AudioQuality.lossless);
-      expect(qualityLabel(AudioQuality.lossless), 'Lossless');
+      expect(qualityLabel(AudioQuality.lossless), 'Lossless/Best', reason: '5.0.1 sach tier label');
       final d = qualityDetail(AudioQuality.lossless);
       expect(d, contains('Real lossless'));
       expect(d, contains('lossy'), reason: 'online lossy hai, saaf likha');
@@ -262,7 +262,7 @@ void main() {
           reason: 'rebuffer ke baad zyada slack, ruk-ruk kam');
       expect(src, contains('_rebufferEpisodes'), reason: 'chhote rebuffer bhi cap girayein');
       expect(src, contains('_preloadHealthy'), reason: 'next preload current buffer se compete na kare');
-      expect(src, contains('_bufferAheadMs >= 30000'), reason: 'deck preload gate');
+      expect(src, contains('_bufferedToEnd || ms - pos < 12000'), reason: '5.0.1 idle deck preload gate: poora buffer ya aakhri 12s');
       final dl = File('lib/data/downloads.dart').readAsStringSync().replaceAll('\r\n', '\n');
       expect(dl, contains('BackgroundFetchBudget.throttle'), reason: 'aggregate background cap');
     });

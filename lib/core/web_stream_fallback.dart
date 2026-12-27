@@ -69,6 +69,24 @@ class WebStreamFallback {
 
   String? matchIdFor(String id) => _matchId[id];
 
+  /// link path → asal file length, _linkAlive ke range probe ke
+  /// Content-Range se seekhi hui (5.0.1). Handler first play par
+  /// isi length se chunked source banata hai — alag length probe
+  /// critical path par nahi, start lag zero extra. Path key hai,
+  /// signed URL nahi (har search naya signature laata hai).
+  final Map<String, int> _lengths = {};
+
+  /// [link] ki seekhi hui length, pata na ho toh null.
+  int? lengthFor(Uri link) => _lengths[link.path];
+
+  /// "bytes 0-1023/7777777" → 7777777; na mile/galat ho toh null.
+  static int? contentRangeLength(String? contentRange) {
+    if (contentRange == null) return null;
+    final m = RegExp(r'/(\d+)\s*$').firstMatch(contentRange.trim());
+    final n = m == null ? null : int.tryParse(m.group(1)!);
+    return (n != null && n > 0) ? n : null;
+  }
+
   /// One in-flight search per song, shared across qualities (2.0.4 QA:
   /// a prefetch at one quality and a tap at another used to race two
   /// whole search rounds for the same song).
@@ -154,6 +172,11 @@ class WebStreamFallback {
   /// so the next try searches fresh instead of retrying the same dead
   /// link for 3 days (Apu 18 Dec: kuch song play hi nahi ho raha tha).
   Future<void> invalidate(String id) async {
+    // Dead/wrong link ki seekhi length bhi girao — fresh search ka
+    // naya link purani length par chunked na baje.
+    for (final link in _cache[id]?.values ?? const <String>[]) {
+      _lengths.remove(Uri.tryParse(link)?.path);
+    }
     _cache.remove(id);
     _matchId.remove(id);
     _missAt.remove(id);
@@ -161,6 +184,15 @@ class WebStreamFallback {
       final box = await _openBox();
       await box?.delete(id);
     } catch (_) {}
+  }
+
+  /// 5.0.1: memory cache mein link hai toh turant batao (race skip
+  /// ke liye) — search/network bilkul nahi.
+  Uri? cachedUrlFor(Item it, AudioQuality q) {
+    final cached = _cache[it.id];
+    if (cached == null) return null;
+    final hit = pickLink(cached, q);
+    return hit == null ? null : Uri.parse(hit);
   }
 
   /// Direct audio URL for [it] at [q], or null when no confident match.
@@ -293,9 +325,31 @@ class WebStreamFallback {
 
   Future<bool> _linkAlive(String link) async {
     try {
-      final res = await _c.get(Uri.parse(link),
+      final uri = Uri.parse(link);
+      final res = await _c.get(uri,
           headers: {'Range': 'bytes=0-1023'}).timeout(
           const Duration(milliseconds: 2500));
+      // 5.0.1: isi probe ke Content-Range se asal length seekh lo.
+      // Pehle length fenk di jaati thi, phir handler first play par
+      // length cache miss par plain URI (poora gaana ek lambi
+      // request, ruk-ruk path) bajata tha aur probe background mein
+      // agle play ke liye hota tha. Ab wahi length first play ko
+      // chunked banati hai, bina koi extra request/start lag.
+      // 206 par sirf Content-Range total hai (Content-Length toh
+      // 1 KB piece ka hai); 200 (range ignore) par Content-Length
+      // hi total hai — par sirf asal audio response par, error
+      // page ka content-length bogus length ban jaata.
+      final len = res.statusCode == 206
+          ? contentRangeLength(res.headers['content-range'])
+          : res.statusCode == 200 &&
+                  (res.contentLength ?? 0) > 0 &&
+                  (res.headers['content-type'] ?? '').startsWith('audio/')
+              ? res.contentLength
+              : null;
+      if (len != null) {
+        _lengths[uri.path] = len;
+        if (_lengths.length > 300) _lengths.remove(_lengths.keys.first);
+      }
       return res.statusCode != 403 &&
           res.statusCode != 404 &&
           res.statusCode != 410;

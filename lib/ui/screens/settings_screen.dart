@@ -33,7 +33,10 @@ String qualityLabel(AudioQuality q) => switch (q) {
   AudioQuality.low => 'Data saver',
   AudioQuality.normal => 'Normal',
   AudioQuality.high => 'Best',
-  AudioQuality.lossless => 'Lossless',
+  // 5.0.1 sach label: online par yeh tier sabse high lossy hi
+  // deta hai, asal lossless sirf source ke paas ho toh. Jaha sirf
+  // label dikhta hai waha bhi yahi sach naam rahe.
+  AudioQuality.lossless => 'Lossless/Best',
 };
 
 String qualityDetail(AudioQuality q) => switch (q) {

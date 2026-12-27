@@ -1105,9 +1105,18 @@ class ByteAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   Future<AudioQuality> _quality() async {
     try {
       final c = await Connectivity().checkConnectivity();
-      _onWifi =
+      final wifi =
           c.contains(ConnectivityResult.wifi) ||
           c.contains(ConnectivityResult.ethernet);
+      // 5.0.1: network badla (Wi-Fi par earn kiya high cap mobile
+      // data par seedha high se shuru karke atakta tha) — cap
+      // normal par reset, is network par phir earn karo.
+      if (_wifiKnown && wifi != _onWifi) {
+        _cap = AudioQuality.normal;
+        _stableCredits = 0;
+      }
+      _wifiKnown = true;
+      _onWifi = wifi;
       return _adaptive(_onWifi ? settings.wifiQuality : settings.mobileQuality);
     } catch (_) {
       return _adaptive(settings.wifiQuality);
@@ -1115,6 +1124,7 @@ class ByteAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   }
 
   bool _onWifi = true;
+  bool _wifiKnown = false;
 
   /// On Wi-Fi (or Ethernet) as of the last song load.
   bool get onWifi => _onWifi;
@@ -1158,6 +1168,16 @@ class ByteAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   /// lib/core/web_stream_fallback.dart). Tried first on the web; the
   /// server play address stays as backup.
   static Future<Uri?> Function(Item it, AudioQuality q)? webFallbackUrl;
+
+  /// 5.0.1: catalogue link memory cache mein hai kya (sync peek).
+  /// Hai toh race skip — YouTube resolve shuru hi nahi hota,
+  /// bajne wale gaane se competition zero.
+  static Uri? Function(Item it, AudioQuality q)? webCachedUrl;
+
+  /// 5.0.1: catalogue link ki asal length jo _linkAlive ke range
+  /// probe ke Content-Range se pehle hi seekhi gayi hai (sync peek,
+  /// koi network nahi). First play isi se chunked banta hai.
+  static int? Function(Uri link)? webCatalogueLength;
 
   /// Web build: resolve [it]'s link ahead of time (next queue song), so
   /// tapping Next starts instantly instead of waiting on the catalogue.
@@ -1346,7 +1366,7 @@ class ByteAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   AudioQuality? get playingTier {
     final st = currentStream.value;
     if (st == null) return null;
-    return tierForStream(bitrate: st.bitrate, lossless: st.lossless);
+    return tierForStream(bitrate: st.bitrate ?? 0, lossless: st.lossless);
   }
 
   bool get canSwitchQuality {
@@ -1368,6 +1388,9 @@ class ByteAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   /// ek baar upgrade try. Fail/abort par gaana waisa hi bajta
   /// rehta hai, dobara try is gaane mein nahi.
   Future<void> _maybeQualityUpgrade() async {
+    // 5.0.1: web par mid-song switch kabhi nahi (element reload =
+    // ruk-ruk + lock-screen risk); earned cap agla gaana lega.
+    if (kIsWeb || webLockMode) return;
     if (_switchingQuality || _recovering || loading.value) return;
     if (_stableCreditedToken != _loadToken) return;
     final it = current.value;
@@ -1379,7 +1402,7 @@ class ByteAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
       enabled: settings.qualityUpgrade,
       ceiling: _onWifi ? settings.wifiQuality : settings.mobileQuality,
       earnedCap: _cap,
-      currentBitrate: st.bitrate,
+      currentBitrate: st.bitrate ?? 0,
       currentLossless: st.lossless,
       streamed: true,
       playing: _cur.playing,
@@ -1466,9 +1489,9 @@ class ByteAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
       final better =
           cand != null &&
           isBetterQuality(
-            currentBitrate: old.bitrate,
+            currentBitrate: old.bitrate ?? 0,
             currentLossless: old.lossless,
-            candidateBitrate: cand.bitrate,
+            candidateBitrate: cand.bitrate ?? 0,
             candidateLossless: cand.lossless,
           );
       if (sameSource || (upgrade && !better)) {
@@ -1500,7 +1523,7 @@ class ByteAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
           final back = await _sourceFor(
             it,
             qualityOverride: tierForStream(
-              bitrate: old.bitrate,
+              bitrate: old.bitrate ?? 0,
               lossless: old.lossless,
             ),
           );
@@ -1596,6 +1619,9 @@ class ByteAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
       // to the next service rather than replaying the wrong song
       // under this title.
       if (direct != null && _webDirectIsWrong(direct, it.id)) {
+        // 5.0.1: race haar chuka hai toh dusri search bajte gaane
+        // ki bandwidth na khaye.
+        if (stillWanted != null && !stillWanted()) return null;
         await webInvalidate?.call(it.id);
         direct = await webFallbackUrl!.call(it, q).timeout(timeout);
         if (direct != null && _webDirectIsWrong(direct, it.id)) {
@@ -1624,13 +1650,9 @@ class ByteAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
           itag: 0,
           url: direct.toString(),
           mime: 'audio/mp4; codecs="mp4a.40.2"',
-          bitrate: suffix != null
-              ? int.parse(suffix) * 1000
-              : switch (q) {
-                  AudioQuality.low => 96000,
-                  AudioQuality.normal => 160000,
-                  AudioQuality.high || AudioQuality.lossless => 320000,
-                },
+          // 5.0.1: suffix na mile toh bitrate pata hi nahi — null,
+          // maangi quality se guess nahi; badge sirf 'AAC' dikhega.
+          bitrate: suffix == null ? null : int.parse(suffix) * 1000,
           durationMs: it.durationSec == null ? null : it.durationSec! * 1000,
           expiresAt: DateTime.now().add(const Duration(days: 3)),
           client: 'Web',
@@ -1643,10 +1665,55 @@ class ByteAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
         // 4.0.3: length cache path key par, signed URL par nahi —
         // har search naya signature laata tha, cache kabhi hit hi
         // nahi hota tha aur har gaana probe ka wait karta tha.
-        final len =
+        // 5.0.1 first-play chunked: length pehle _linkAlive ke
+        // Content-Range se seekhi hui milti hai (webCatalogueLength,
+        // zero extra request/start lag) — wahi quality probed thi
+        // toh first play hi chunked. Length phir bhi na mile (dusri
+        // quality chuni, Hive cache se link aaya, probe inconclusive
+        // tha) toh chhota bounded probe (<=1.5 s, bytes=0-0, garam
+        // connection) first play par hi — pehle cache miss par
+        // plain URI poora gaana ruk-ruk path par bajta tha aur
+        // length sirf agle play ke liye background mein seekhi
+        // jaati thi. Probe fail/timeout toh plain URI (gaana kabhi
+        // probe ki wajah se nahi rukta) aur fail 10 minute yaad —
+        // har play par wahi slow probe start late na kare. Race
+        // mein probe catalogue leg ke andar hai: YouTube pehle
+        // jeet jaye toh start usi se, probe sirf length cache
+        // garam karta hai.
+        var len =
             _catalogueLengths[direct.path] ??
-            await catalogueLengthProbe(direct)
-                .timeout(const Duration(seconds: 6), onTimeout: () => null);
+            webCatalogueLength?.call(direct);
+        if (len == null || len <= 0) {
+          final probeFailedAt = _catalogueProbeFailed[direct.path];
+          final skipProbe =
+              probeFailedAt != null &&
+              DateTime.now().difference(probeFailedAt) <
+                  const Duration(minutes: 10);
+          if (!skipProbe) {
+            try {
+              // then<int?> widen: probe Future<int> subtype de toh
+              // timeout ka onTimeout null runtime type-check par
+              // girta tha aur chunked first play plain ban jaata tha.
+              len = await catalogueLengthProbe(
+                direct,
+                timeout: catalogueProbeTimeout,
+              ).then<int?>((v) => v).timeout(
+                catalogueProbeTimeout,
+                onTimeout: () => null,
+              );
+            } catch (_) {
+              len = null; // probe fail = plain URI, catalogue nahi girao
+            }
+            if (len == null || len <= 0) {
+              _catalogueProbeFailed[direct.path] = DateTime.now();
+              if (_catalogueProbeFailed.length > 200) {
+                _catalogueProbeFailed.remove(
+                  _catalogueProbeFailed.keys.first,
+                );
+              }
+            }
+          }
+        }
         if (len != null && len > 0) {
           _catalogueLengths[direct.path] = len;
           if (_catalogueLengths.length > 200) {
@@ -1667,7 +1734,19 @@ class ByteAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
 
   /// Catalogue link lengths learned by range probe (tests swap the probe).
   final Map<String, int> _catalogueLengths = {};
-  Future<int?> Function(Uri url) catalogueLengthProbe = probeContentLength;
+  final Map<String, DateTime> _catalogueProbeFailed = {};
+  Future<int?> Function(Uri url, {Duration timeout}) catalogueLengthProbe =
+      probeContentLength;
+
+  /// First-play bounded length probe ka cap (5.0.1): isse zyada
+  /// ruke toh plain URI hi bajega, start lag isse upar kabhi nahi.
+  /// Tests shorten.
+  Duration catalogueProbeTimeout = const Duration(milliseconds: 1500);
+
+  /// Test seam: catalogue source first-play par chunked/plain kya bana.
+  @visibleForTesting
+  Future<AudioSource?> catalogueSourceForTest(Item it, AudioQuality q) =>
+      _catalogueSource(it, q);
 
   Future<AudioSource> _sourceFor(
     Item it, {
@@ -1750,7 +1829,7 @@ class ByteAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
               itag: 0,
               url: proxy.toString(),
               mime: 'audio/mp4; codecs="mp4a.40.2"',
-              bitrate: q == AudioQuality.low ? 96000 : 160000,
+              bitrate: null, // 5.0.1: proxy asal bitrate nahi batata, guess nahi
               durationMs: it.durationSec == null
                   ? null
                   : it.durationSec! * 1000,
@@ -1785,6 +1864,25 @@ class ByteAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     // shuru hota tha — gaana loading par hi ruk-ruk lagta tha.
     // Downloaded/local/automix copy upar pehle hi baj chuki hai.
     if (!avoid.contains('Web') || bothFailed) {
+      // 5.0.1 cached catalogue race skip: link haath mein hai toh
+      // YouTube resolve/probe shuru hi mat karo — haarne wala
+      // race bajte gaane ki bandwidth khaata tha. Catalogue fail
+      // ho toh tab backup resolve (sequential, competition nahi).
+      if (webCachedUrl?.call(it, _adaptive(wantQ)) != null) {
+        final direct = await _catalogueSource(it, _adaptive(wantQ));
+        if (direct != null) return direct;
+        final id = it.kind == ItemKind.video
+            ? await _officialAudioId(it.id)
+            : it.id;
+        final stream = await resolver.resolve(
+          id,
+          _adaptive(wantQ),
+          preferMp4: _needsMp4,
+          probe: settings.verifyStreams,
+          avoid: avoid,
+        );
+        return _sourceFromStream(it, stream);
+      }
       var decided = false;
       final winner = await racePreferred<(String, Object)>(
         _catalogueSource(
@@ -1802,6 +1900,9 @@ class ByteAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
             preferMp4: _needsMp4,
             probe: settings.verifyStreams,
             avoid: avoid,
+            // 5.0.1: catalogue jeet gaya toh haarne wala resolve
+            // ruk jaye, bajte gaane ki bandwidth na khaye.
+            cancelled: () => decided,
           );
           return ('youtube', stream as Object);
         }(),
@@ -2606,6 +2707,14 @@ class ByteAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     // Seeking in the next song during the pause between songs starts it there.
     final startNow = inGap && _gapLoaded;
     if (startNow) _clearGap();
+    // 5.0.1: seek ki buffering rebuffer episode nahi hai (do seek
+    // par downgrade reload ho jata tha), aur seek-forward stable
+    // credit muft mein na de — credit clock seek spot se chale.
+    _rebufferSince = null;
+    _stallSince = null;
+    _silentSince = null;
+    _watchBufferedMs = -1;
+    _healthyFromMs = position.inMilliseconds;
     await _cur.seek(position);
     clock.set(position.inMilliseconds, hard: true);
     if (startNow) unawaited(_cur.play());
@@ -3155,6 +3264,14 @@ class ByteAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   @visibleForTesting
   bool get preloadHealthyForTest => _preloadHealthy;
 
+  /// Current gaana aakhir tak buffer mein hai (preload competition
+  /// ab nahi hai).
+  bool get _bufferedToEnd {
+    final dur = duration?.inMilliseconds;
+    if (dur == null || dur <= 0) return false;
+    return bufferedPosition.inMilliseconds >= dur - 3000;
+  }
+
   void _prefetchNext({bool force = false}) {
     if (webPrefetch == null) return;
     // 4.0: gaana load/buffer ho raha ho toh next ke link/loudness
@@ -3619,6 +3736,12 @@ class ByteAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
 
   /// Is load mein current-song downgrade ho chuka (loop guard).
   int _downgradedToken = -1;
+
+  /// 5.0.1: lambe rebuffer par downgrade count (per load, max 2:
+  /// high->normal, phir bhi atke toh normal->low).
+  int _longRebufferToken = -1;
+  int _longRebufferCount = 0;
+  int _downgradeCount = 0;
   int _watchPosMs = -1;
   DateTime? _watchPosAt;
   int _watchBufferedMs = -1;
@@ -3638,10 +3761,10 @@ class ByteAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
           loadTotalCap.inMilliseconds;
 
   /// How long the player may sit buffering mid-song before Byte fetches a fresh link.
-  /// 4.0.3: 8s->20s — after-rebuffer buffer 12s ka hai, 8s par reload
-  /// matlab buffer bharne se pehle hi gaana tod dena (ruk-ruk ki jad).
-  /// 20s > 12s rebuffer + margin.
-  Duration stallTimeout = const Duration(seconds: 20);
+  /// 5.0.1: 10 s. Buffered badh raha ho toh timer reset hota hai,
+  /// isliye yeh sirf asal dead stall par fire hota hai — 20 s tak
+  /// khaali buffering sunna hi ruk-ruk tha.
+  Duration stallTimeout = const Duration(seconds: 10);
 
   /// The song's real length as YouTube reports it (null when unknown).
   int? _expectedMs(Item it) {
@@ -3653,6 +3776,60 @@ class ByteAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     return it.durationSec != null && it.durationSec! > 0
         ? it.durationSec! * 1000
         : null;
+  }
+
+  /// Downgrade reload ka faisla: bajti quality naye cap se upar hai
+  /// kya. 5.0.1: bitrate unknown (null — catalogue suffix/proxy se
+  /// pata nahi) ko cap se upar maano. Pehle null -> 0 ho jaata tha,
+  /// isliye unknown-bitrate gaana rebuffer par kabhi downgrade
+  /// reload hi nahi hota tha, wahi quality par ruk-ruk chalta
+  /// rehta tha. Yeh sirf reload ka faisla hai — label/stats mein
+  /// bitrate guess kabhi nahi (badge sirf 'AAC' rahega).
+  @visibleForTesting
+  static bool downgradeWorthReload({int? bitrate, required int capBitrate}) =>
+      bitrate == null || bitrate > capBitrate * 1.1;
+
+  /// Rebuffer saboot mil gaya: cap neeche + (bajti quality cap se
+  /// upar ho toh) yahi gaana lower quality par wahi spot se reload.
+  /// Reload chala toh true (watchdog wahi ruk jaye).
+  bool _downgradeReload(Item it, AudioPlayer p, int posMs) {
+    _rebufferEpisodes = 0;
+    _noteStall();
+    _stableCreditedToken = _loadToken; // is gaane mein cap upar nahi
+    final cap = _cap;
+    final bitrate = currentStream.value?.bitrate;
+    final capBitrate = switch (cap) {
+      AudioQuality.low => 96000,
+      AudioQuality.normal => 160000,
+      AudioQuality.high => 320000,
+      AudioQuality.lossless || null => 1 << 30,
+    };
+    final durMs = _expectedMs(it);
+    final nearEnd = durMs != null && durMs - posMs < 30000;
+    if (_downgradedToken != _loadToken) {
+      _downgradedToken = _loadToken;
+      _downgradeCount = 0;
+    }
+    // 5.0.1: dusra downgrade bhi allow (max 2 per load) — pehle
+    // ek downgrade ke baad bhi atakta gaana wahi quality par
+    // ruk-ruk karta rehta tha.
+    if (cap != null &&
+        downgradeWorthReload(bitrate: bitrate, capBitrate: capBitrate) &&
+        !nearEnd &&
+        _downgradeCount < 2) {
+      _downgradeCount++;
+      _earnCooldownUntil = DateTime.now().add(const Duration(minutes: 30));
+      unawaited(
+        _handleLoadError(
+          it,
+          StateError('rebuffer downgrade'),
+          _resumeAt(it, p.position),
+          downgrade: true,
+        ),
+      );
+      return true;
+    }
+    return false;
   }
 
   void _watchdog(AudioPlayer p) {
@@ -3709,6 +3886,22 @@ class ByteAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     // smooth), aur is gaane mein stable credit se cap wapas upar nahi.
     if (buffering && !loading.value && posMs > 5000) {
       _rebufferSince ??= DateTime.now();
+      // 5.0.1: lamba rebuffer (8 s+) ready hone ka wait na kare —
+      // pehle episode sirf ready par gina jata tha, aur buffered
+      // dheere-dheere badhta rahe toh stall timer bhi reset hota
+      // rehta tha: gaana minute bhar buffering, downgrade kabhi
+      // nahi. Ab 8 s par hi cap neeche + lower-quality reload.
+      if (_longRebufferToken != _loadToken) {
+        _longRebufferToken = _loadToken;
+        _longRebufferCount = 0;
+      }
+      if (DateTime.now().difference(_rebufferSince!) >=
+              const Duration(seconds: 8) &&
+          _longRebufferCount < 2) {
+        _longRebufferCount++;
+        _rebufferSince = DateTime.now(); // agla lamba episode phir gino
+        if (_downgradeReload(it, p, posMs)) return;
+      }
     } else if (_rebufferSince != null &&
         p.processingState == ProcessingState.ready) {
       final lasted = DateTime.now().difference(_rebufferSince!);
@@ -3723,35 +3916,7 @@ class ByteAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
         // hone ke paas ho ya bajti quality pehle hi cap par ho toh
         // reload nahi (bina wajah ka pause nahi).
         if (_rebufferEpisodes >= 2 || lasted >= const Duration(seconds: 5)) {
-          _rebufferEpisodes = 0;
-          _noteStall();
-          _stableCreditedToken = _loadToken; // is gaane mein cap upar nahi
-          final cap = _cap;
-          final bitrate = currentStream.value?.bitrate ?? 0;
-          final capBitrate = switch (cap) {
-            AudioQuality.low => 96000,
-            AudioQuality.normal => 160000,
-            AudioQuality.high => 320000,
-            AudioQuality.lossless || null => 1 << 30,
-          };
-          final durMs = _expectedMs(it);
-          final nearEnd = durMs != null && durMs - posMs < 30000;
-          if (cap != null &&
-              bitrate > capBitrate * 1.1 &&
-              !nearEnd &&
-              _downgradedToken != _loadToken) {
-            _downgradedToken = _loadToken;
-            _earnCooldownUntil = DateTime.now().add(const Duration(minutes: 30));
-            unawaited(
-              _handleLoadError(
-                it,
-                StateError('rebuffer downgrade'),
-                _resumeAt(it, p.position),
-                downgrade: true,
-              ),
-            );
-            return;
-          }
+          if (_downgradeReload(it, p, posMs)) return;
         }
       }
     }
@@ -4007,9 +4172,15 @@ class ByteAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
         _deckToken == _loadToken &&
         current.value != null &&
         (silentDurMs == null || rawPosMs < silentDurMs - 2000) &&
+        // 5.0.1: buffering/loading silent-deck ka kaam nahi hai —
+        // pehle rebuffer mein position frozen dekh kar har 2.5 s
+        // play nudge aur ~10 s par reload ho jata tha, jabki stall
+        // watchdog 20 s / rebuffer-buffer 12 s ka hai: reload khud
+        // ruk-ruk banata tha. Buffering ko stall/long-rebuffer
+        // watchdog sambhalta hai. Web par paused element phir bhi
+        // dropped-play hai.
         (p.processingState == ProcessingState.ready ||
-            p.processingState == ProcessingState.buffering ||
-            p.processingState == ProcessingState.loading)) {
+            (webLockMode && (webSt?.paused ?? false)))) {
       if (_silentToken != _loadToken || rawPosMs != _silentPosMs) {
         _silentNudges = 0; // raw position moved (or new song): sounding
         _silentToken = _loadToken;
@@ -4098,7 +4269,11 @@ class ByteAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
         // 4.0 preload competition kam: next deck ka buffer current
         // gaane ka bandwidth na cheene jab current buffer kam ho.
         // Crossfade/gaana-khatam ke 12s ke andar preload zaroori hai.
-        (_bufferAheadMs >= 30000 || ms - pos < 10000) &&
+        (_bufferedToEnd || ms - pos < 12000) &&
+        // 5.0.1 idle preload: next deck sirf gaana khatam hone ke
+        // 12 s ke andar ya current poora buffer ho tab — pehle
+        // buffer>=45s par preload deck poora next gaana kheenchta
+        // tha aur current buffer dry kar deta tha.
         _preparedOnIdle?.id != next.id &&
         !_preparing) {
       unawaited(_prepareNext(next));
@@ -4132,11 +4307,14 @@ class ByteAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   /// nahi lagta).
   bool _automixFetchAllowed(Item it) {
     if (automix!.localPathFor(it) != null) return true;
-    // Bajta gaana bhi tabhi fetch/analyse ho jab buffer gate pass ho
-    // (>=45s aage ya poora buffer) — low buffer par current-song
-    // download hi ruk-ruk ki sabse badi wajah tha. Gate pass ho toh
-    // outro analysis bhi milta hai, feature mare nahi.
-    if (streamingNow && _bufferAheadMs < 45000) {
+    // 5.0.1: bajta gaana duplicate fetch bilkul band — wahi stream
+    // dusri baar kheenchna ruk-ruk ki seedhi wajah tha. Outro
+    // analysis local/downloaded copy par hi milega.
+    if (streamingNow && current.value?.id == it.id) return false;
+    // 5.0.1: Automix fetch sirf buffer >=90 s aage ya poora buffer
+    // ho tab — 45 s par fetch shuru hokar buffer ko wapas neeche
+    // kheench leta tha.
+    if (streamingNow && _bufferAheadMs < 90000) {
       // Gaana poora buffer ho chuka ho (chhota gaana / aakhri hissa)
       // toh fetch bajte gaane se compete nahi karta — warna 45s se
       // chhote gaane par next kabhi prepare hi nahi hota tha.
@@ -4270,7 +4448,7 @@ class ByteAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
         (!fetching || pos >= endAt - 8000) &&
         // 4.0: automix deck preload bhi current buffer se compete
         // na kare; aakhri 12s mein zaroor prepare ho.
-        (_bufferAheadMs >= 30000 || endAt - pos < 10000) &&
+        (_bufferedToEnd || endAt - pos < 12000) && // 5.0.1 idle preload gate
         (_preparedOnIdle?.id != next.id ||
             // Entry point badla (analysis der se aaya): waqt ho toh
             // deck dobara taiyaar, warna transition seek kar lega —

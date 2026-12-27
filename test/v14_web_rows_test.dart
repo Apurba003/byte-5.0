@@ -54,15 +54,18 @@ void main() {
       expect(find.text('Local Music'), web ? findsNothing : findsOneWidget);
     });
 
-    testWidgets('$label: USB DAC and bit-perfect rows only on the phone', (t) async {
+    testWidgets('$label: USB/bit-perfect/float rows har jagah, Android ke bahar grey+sach', (t) async {
       debugPretendWeb = web;
       await show(t, const PlaybackScreen());
-      expect(find.text('Prefer USB DAC'), web ? findsNothing : findsOneWidget);
-      expect(find.text('Bit-perfect output'), web ? findsNothing : findsOneWidget);
+      // 5.0.1: rows chhupte nahi; web par grey + 'Android app only' note.
+      expect(find.text('Prefer USB DAC'), findsOneWidget);
+      expect(find.text('Bit-perfect output'), findsOneWidget);
+      if (web) expect(find.textContaining('Android app only'), findsWidgets);
       await show(t, const LabAudioPassScreen());
-      expect(find.text('Use the USB DAC when connected'), web ? findsNothing : findsOneWidget);
-      expect(find.text('Bit-perfect passthrough'), web ? findsNothing : findsOneWidget);
+      expect(find.text('Use the USB DAC when connected'), findsOneWidget);
+      expect(find.text('Bit-perfect passthrough'), findsOneWidget);
       expect(find.byKey(const ValueKey('pass-float')), findsOneWidget);
+      if (web) expect(find.textContaining('Android app only'), findsWidgets);
     });
 
     testWidgets('$label: output sheet offers Cast only on the phone', (t) async {

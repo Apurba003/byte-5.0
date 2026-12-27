@@ -20,7 +20,9 @@ class SourceFormat {
   const SourceFormat({this.codec, this.bitDepth, this.sampleRate, this.channels, this.bitrate});
 
   static const _lossless = {'flac', 'alac', 'wav', 'aiff', 'aif', 'pcm', 'ape', 'wv'};
-  static const _atmos = {'eac3-joc', 'ec-3-joc', 'ac4', 'ac-4', 'truehd-atmos', 'atmos'};
+  // 5.0.1: bare 'atmos' codec naam saboot nahi hai — asal Atmos
+  // codec (E-AC-3 JOC / AC-4 / TrueHD Atmos) hi badge dega.
+  static const _atmos = {'eac3-joc', 'ec-3-joc', 'ac4', 'ac-4', 'truehd-atmos'};
 
   bool get lossless => codec != null && _lossless.contains(codec!.toLowerCase());
   bool get hiRes => lossless && ((bitDepth ?? 16) > 16 || (sampleRate ?? 44100) > 48000);

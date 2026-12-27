@@ -1,7 +1,7 @@
 // © 2026 Apurba Laskar
 // 3.0.1 (Apu: Windows/Android songs too quiet, add loudness boost):
 // normalisation at full reference (web parity, gain never > 1), Audio Lab
-// Loudness ON by default (Punchy +4 dB, limiter on Android/Linux), and on
+// Loudness khud on karne par Punchy + limiter (5.0.1 clean default OFF), and on
 // Windows — where filter chains silence the song — the boost is the
 // player's own volume above 100%, capped +6 dB / 200.
 import 'package:byte/audiolab/audio_lab.dart';
@@ -21,9 +21,10 @@ void main() {
     expect(loudnessGain(-20), 1.0);
   });
 
-  test('Audio Lab Loudness is ON by default, Punchy, limiter in config', () {
+  test('Audio Lab Loudness clean default OFF, khud on = Punchy + limiter', () {
     final lab = AudioLab()..openForTest({});
-    expect(lab.loudOn, isTrue);
+    expect(lab.loudOn, isFalse, reason: '5.0.1 clean normal default');
+    lab.loudOn = true;
     expect(lab.loudMode, LoudMode.punchy);
     expect(lab.loudBoost, 4.5); // 4.0.3 Punchy naram
     final c = lab.nativeConfig();
@@ -51,7 +52,7 @@ void main() {
       final caps = const DesktopSoundBackend().caps;
       expect(caps.loudness, isTrue);
       expect(caps.eq, isFalse);
-      final lab = AudioLab()..openForTest({});
+      final lab = AudioLab()..openForTest({})..loudOn = true;
       await const DesktopSoundBackend().apply(lab, lab.nativeConfig());
       expect(ByteDesktopAudio.usableEffects, '', reason: 'chain would silence Windows');
       expect(ByteDesktopAudio.loudnessBoostDb, 4.5);

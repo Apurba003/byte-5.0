@@ -21,15 +21,15 @@ import 'helpers.dart';
 String src(String p) => File(p).readAsStringSync().replaceAll('\r\n', '\n');
 
 void main() {
-  test('version 5.0.0 hai, pubspec 5.0.0+500, credit Apurba Laskar', () {
-    expect(Brand.version, '5.0.0');
+  test('version 5.0.1 hai, pubspec 5.0.1+501, credit Apurba Laskar', () {
+    expect(Brand.version, '5.0.1');
     expect(Brand.owner, 'Apurba Laskar');
-    expect(src('pubspec.yaml'), contains('version: 5.0.0+500'));
+    expect(src('pubspec.yaml'), contains('version: 5.0.1+501'));
   });
 
   group('noise: stacked gain hard ceiling', () {
-    test('Punchy default naram (4.0.3): boost +4.5, bass +2.475, input 4.5', () {
-      final lab = AudioLab()..openForTest({});
+    test('Punchy naram (4.0.3): boost +4.5, bass +2.475, input 4.5', () {
+      final lab = AudioLab()..openForTest({})..loudOn = true;
       expect(lab.loudBoost, 4.5);
       expect(lab.loudBassDb, closeTo(2.475, 0.001));
       expect(lab.nativeConfig()['inputGain'], 4.5);
@@ -38,7 +38,7 @@ void main() {
     });
 
     test('Max/manual boost par net peak +8 se upar nahi (4.0.3)', () {
-      final lab = AudioLab()..openForTest({})..loudMode = LoudMode.max;
+      final lab = AudioLab()..openForTest({})..loudOn = true..loudMode = LoudMode.max;
       final c = lab.nativeConfig();
       expect(c['inputGain'], closeTo(4.5, 0.05), reason: 'boost7+bass3.5, hard ceiling 8');
       expect((c['inputGain'] as num) + lab.stackedPeakDb(),
@@ -68,15 +68,15 @@ void main() {
       expect(AudioLab.subsonicTaper(100), 1);
       expect(AudioLab.taperedGain(6, 20), lessThan(1.5));
       expect(AudioLab.taperedGain(-6, 20), -6, reason: 'cut waisa hi');
-      final lab = AudioLab()..openForTest({});
+      final lab = AudioLab()..openForTest({})..loudOn = true;
       final gains = (lab.nativeConfig()['gains'] as List).cast<num>();
       // Sabse neeche band taper, 100Hz ke aas-paas bass poora.
       expect(gains.first, lessThan(2.5));
       expect(gains.reduce((a, b) => a > b ? a : b), greaterThan(2.0));
     });
 
-    test('spatial gentler: default Wide width/haas/room/8D sab kam', () {
-      final lab = AudioLab()..openForTest({});
+    test('spatial gentler: Wide width/haas/room/8D sab kam', () {
+      final lab = AudioLab()..openForTest({})..spatialMode = SpatialMode.wide;
       final p = lab.spatialParams;
       expect(p.width, closeTo(1.18, 0.01), reason: '4.0.3 coeff 0.45, side hiss kam');
       expect(p.haasMs, closeTo(0.04, 0.001), reason: 'comb notch upar');
@@ -103,7 +103,7 @@ void main() {
 
   group('noise: platform chain', () {
     test('iPhone preamp total guard: boost double-count nahi', () async {
-      final lab = AudioLab()..openForTest({})..loudMode = LoudMode.max;
+      final lab = AudioLab()..openForTest({})..loudOn = true..loudMode = LoudMode.max;
       final b = IosSoundBackend();
       await b.apply(lab, lab.nativeConfig());
       expect(b.lastEq?['boostDb'], 6);
@@ -111,7 +111,7 @@ void main() {
           reason: 'guard total 3 = preamp -3 + boost 6, net bass samet 6.5 (cascade margin)');
       // Manual preamp +6 Punchy: pehle preamp 6 + boost 6 + bass 4.5
       // = net 16.5; ab preamp 0, net 10.5.
-      final lab2 = AudioLab()..openForTest({});
+      final lab2 = AudioLab()..openForTest({})..loudOn = true;
       lab2.eqOn = true;
       lab2.autoPreamp = false;
       lab2.preamp = 6;
@@ -144,7 +144,7 @@ void main() {
     });
 
     test('Linux mpv: highpass pehle, compressor/limiter timing naram', () {
-      final lab = AudioLab()..openForTest({});
+      final lab = AudioLab()..openForTest({})..loudOn = true;
       final g = mpvFilterGraph(lab);
       expect(g, contains('highpass=f=25'));
       expect(g.indexOf('highpass'), lessThan(g.indexOf('lowshelf')));
@@ -217,8 +217,8 @@ void main() {
       expect(h, contains('catalogueLengthProbe'));
       expect(h, contains('_bufferAheadMs >= 45000'),
           reason: 'link/cover preload 45s buffer ke baad');
-      expect(h, contains('_bufferAheadMs >= 30000'),
-          reason: 'deck preload gate waisa hi');
+      expect(h, contains('_bufferedToEnd || ms - pos < 12000'),
+          reason: '5.0.1 idle deck preload gate');
       final main = src('lib/main.dart');
       // 4.0.4 stutter-first: cap downloads.dart mein, buffer
       // <60s paused, upar sirf 16KB/s (64 gaya).

@@ -537,7 +537,7 @@ class PlaybackScreen extends StatelessWidget {
     final st = s.settings;
     return _SettingsPage(
       title: 'Playback',
-      extra: s.route,
+      extra: Listenable.merge([s.route, s.lab]),
       children: (context) {
         final p = BytePalette.of(context);
         final cf = st.crossfadeSeconds;
@@ -546,42 +546,65 @@ class PlaybackScreen extends StatelessWidget {
         final automixHere = st.automix && !onWeb;
         final info = s.route.info;
         final usb = info.outputType == 'usb';
-        final rate = '${((info.sampleRate ?? 48000) / 1000).toStringAsFixed(1)} kHz';
+        // 5.0.1 sach: rate/PCM pata na ho toh '—', andaze se
+        // 48 kHz/16-bit nahi. PCM sirf Android par pata hai
+        // (16-bit, ya Audio Lab float on ho toh 32-bit float).
+        final rate = info.sampleRate == null ? '—' : '${(info.sampleRate! / 1000).toStringAsFixed(1)} kHz';
+        final pcm = !onAndroid
+            ? '—'
+            : st.bitPerfect && usb
+            ? 'Bit-perfect'
+            : s.lab.float32
+            ? '32-bit float PCM'
+            : '16-bit PCM';
+        final platformLabel = onWeb
+            ? 'Browser audio'
+            : switch (defaultTargetPlatform) {
+                TargetPlatform.android => 'Android audio',
+                TargetPlatform.iOS => 'iPhone audio',
+                TargetPlatform.windows => 'Windows audio',
+                TargetPlatform.macOS => 'Mac audio',
+                TargetPlatform.linux => 'Linux audio',
+                TargetPlatform.fuchsia => 'System audio',
+              };
         return [
           GroupCard(
             children: [
               GroupRow(
                 icon: Icons.high_quality_rounded,
                 title: 'Output precision',
-                subtitle:
-                    '${onWeb ? 'Browser audio' : defaultTargetPlatform == TargetPlatform.iOS ? 'iPhone audio' : 'Android audio'} · ${info.label} · $rate · ${st.bitPerfect && usb ? 'bit-perfect' : '16-bit'}',
-                value: '16-bit PCM',
+                subtitle: '$platformLabel · ${info.label} · $rate · $pcm',
+                value: pcm,
               ),
-              if (!onWeb && defaultTargetPlatform != TargetPlatform.iOS)
-                _switchRow(
-                  Icons.usb_rounded,
-                  'Prefer USB DAC',
-                  'Plays at your USB DAC\'s own best sample rate (Android 14+)',
-                  st.preferUsbDac,
-                  (v) => st.preferUsbDac = v,
-                ),
-              if (!onWeb && defaultTargetPlatform != TargetPlatform.iOS)
-                _switchRow(
-                  Icons.verified_rounded,
-                  'Bit-perfect output',
-                  'USB DAC only, Android 14+. Sends the audio untouched: phone volume, equalizer and effects stop working while it\'s on.',
-                  st.bitPerfect,
-                  (v) => st.bitPerfect = v,
-                ),
+              // 5.0.1: USB/bit-perfect sirf Android app mein asal;
+              // baaki grey + sach note.
+              _switchRow(
+                Icons.usb_rounded,
+                'Prefer USB DAC',
+                onAndroid ? 'Plays at your USB DAC\'s own best sample rate (Android 14+)' : 'Android app only: yaha system khud output rate chunta hai',
+                onAndroid && st.preferUsbDac,
+                onAndroid ? (v) => st.preferUsbDac = v : null,
+              ),
+              _switchRow(
+                Icons.verified_rounded,
+                'Bit-perfect output',
+                onAndroid
+                    ? 'USB DAC only, Android 14+. Sends the audio untouched: phone volume, equalizer and effects stop working while it\'s on.'
+                    : 'Android app only (USB DAC, Android 14+)',
+                onAndroid && st.bitPerfect,
+                onAndroid ? (v) => st.bitPerfect = v : null,
+              ),
             ],
           ),
           _note(
             context,
             onWeb
-                ? 'In a browser the sound goes out through the browser at its own rate. USB DAC and bit-perfect options are in the phone app.'
+                ? 'In a browser the sound goes out through the browser at its own rate. USB DAC and bit-perfect options are in the Android app.'
                 : defaultTargetPlatform == TargetPlatform.iOS
                 ? 'On iPhone the system sends audio to a USB DAC at its own rate by itself. 32-bit float output isn\'t offered.'
-                : 'Byte\'s player hands Android 16-bit audio unless Audio Lab → Hi-res output (32-bit float) is on. Lossless sources play losslessly either way.',
+                : onAndroid
+                ? 'Byte\'s player hands Android 16-bit audio unless Audio Lab → Hi-res output (32-bit float) is on. Lossless sources play losslessly either way.'
+                : 'On this computer the system picks the output rate and format; USB DAC, bit-perfect and 32-bit float options are in the Android app.',
           ),
           const SizedBox(height: 22),
           GroupCard(

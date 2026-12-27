@@ -33,6 +33,12 @@ class DlTask {
 
   /// Waiting for Wi-Fi is a choice, not a stall: the watchdog holds off.
   bool holdWatchdog = false;
+
+  /// 5.0.1: background-fetch policy ne roka hai (rateCap -1: bajte
+  /// gaane ka buffer kam hai). Yeh stall nahi hai — watchdog aur
+  /// resume-requeue dono hold rahenge, attempt burn nahi hoga.
+  /// Sirf wahi generation set/clear karti hai jo abhi chal rahi hai.
+  bool policyHold = false;
   DlTask(this.item, {this.state = DlState.queued, this.progress = 0});
 }
 
@@ -67,7 +73,11 @@ class Downloads extends ChangeNotifier {
   // resumes it instead of losing it. Same engine web/Android/Windows;
   // the web runs one at a time (browser download bursts get blocked).
   Duration stallTimeout = const Duration(seconds: 45);
-  Duration webStallTimeout = const Duration(seconds: 150);
+
+  /// 5.0.1: web par browser download trigger + hidden tab throttle
+  /// ki wajah se 150 s bhi kam padta tha; 210 s (>180) rakha hai,
+  /// aur resolve/trigger stage par heartbeat bhi chalta hai.
+  Duration webStallTimeout = const Duration(seconds: 210);
   Duration resolveTimeout = const Duration(seconds: 45);
   int maxAttempts = 3;
   Duration Function(int attempt) retryDelay = (a) => Duration(seconds: a * 3);
@@ -107,8 +117,13 @@ class Downloads extends ChangeNotifier {
   /// backgrounded and get the queue moving again.
   void resumeDownloads() {
     final now = DateTime.now();
+    // 5.0.1: web par resume bhi web wali limit maane (pehle 45 s
+    // par hidden-tab wala download requeue ho jata tha), aur
+    // policy-pause (rateCap -1) wala attempt requeue nahi hota —
+    // woh apni marzi se ruka hai, background freeze se nahi.
+    final limit = _web ? webStallTimeout : stallTimeout;
     for (final t in tasks.values.toList()) {
-      if (t.state == DlState.running && !t.holdWatchdog && now.difference(t.lastActivity) > stallTimeout) {
+      if (t.state == DlState.running && !t.holdWatchdog && !t.policyHold && now.difference(t.lastActivity) > limit) {
         t.generation++; // zombie attempt can no longer write anything
         _runningTokens.remove(t.item.id); // its slot is free again
         t.state = DlState.queued;
@@ -150,18 +165,20 @@ class Downloads extends ChangeNotifier {
     // queue padhne se pehle hi saaf ho jati thi. Wait sirf usi
     // restore ka jo enqueue ke time chal raha tha (deadlock nahi).
     final waitFor = _restoring;
-    _persistChain = _persistChain.then((_) async {
-      try {
-        await waitFor;
-      } catch (_) {}
-      final b = await _box();
-      if (b == null) return;
-      final pending = {for (final t in tasks.values.where((t) => t.state == DlState.queued || t.state == DlState.running)) t.item.id: t.item.encode()};
-      final gone = _persistedKeys.where((k) => !pending.containsKey(k)).toList();
-      if (gone.isNotEmpty) await b.deleteAll(gone);
-      if (pending.isNotEmpty) await b.putAll(pending);
-      _persistedKeys = pending.keys.toSet();
-    }).catchError((_) {});
+    _persistChain = _persistChain
+        .then((_) async {
+          try {
+            await waitFor;
+          } catch (_) {}
+          final b = await _box();
+          if (b == null) return;
+          final pending = {for (final t in tasks.values.where((t) => t.state == DlState.queued || t.state == DlState.running)) t.item.id: t.item.encode()};
+          final gone = _persistedKeys.where((k) => !pending.containsKey(k)).toList();
+          if (gone.isNotEmpty) await b.deleteAll(gone);
+          if (pending.isNotEmpty) await b.putAll(pending);
+          _persistedKeys = pending.keys.toSet();
+        })
+        .catchError((_) {});
     unawaited(_persistChain);
   }
 
@@ -246,6 +263,22 @@ class Downloads extends ChangeNotifier {
     _activity(t, gen);
   }
 
+  /// Bounded stage (resolve / web link / browser trigger) ke dauraan
+  /// heartbeat: stage ka apna timeout hai, isliye watchdog ko
+  /// "zinda hai" bolna safe hai — warna resolveTimeout (45 s) aur
+  /// stallTimeout (45 s) ki race mein sahi resolve bhi abandon
+  /// hokar attempt burn kar deta tha. Heartbeat per-generation hai:
+  /// zombie attempt retry ki activity nahi chhu sakta.
+  Duration heartbeatEvery = const Duration(seconds: 10);
+  Future<T> _withHeartbeat<T>(DlTask t, int gen, Future<T> stage) async {
+    final beat = Timer.periodic(heartbeatEvery, (_) => _activity(t, gen));
+    try {
+      return await stage;
+    } finally {
+      beat.cancel();
+    }
+  }
+
   void _pump() {
     final limit = _web || (playbackStreaming?.call() ?? false) ? 1 : maxParallel;
     while (_running < limit) {
@@ -310,17 +343,21 @@ class Downloads extends ChangeNotifier {
     var finished = false;
     Object? error;
     StackTrace? trace;
-    final run = Future<void>.sync(() {
-      final r = debugRunner;
-      if (r != null) return r(t, (p) => _progress(t, gen, p));
-      return _web ? _runWeb(t, gen) : _run(t, gen);
-    }).then((_) {
-      finished = true;
-    }, onError: (Object e, StackTrace s) {
-      finished = true;
-      error = e;
-      trace = s;
-    });
+    final run =
+        Future<void>.sync(() {
+          final r = debugRunner;
+          if (r != null) return r(t, (p) => _progress(t, gen, p));
+          return _web ? _runWeb(t, gen) : _run(t, gen);
+        }).then(
+          (_) {
+            finished = true;
+          },
+          onError: (Object e, StackTrace s) {
+            finished = true;
+            error = e;
+            trace = s;
+          },
+        );
     final limit = _web ? webStallTimeout : stallTimeout;
     final tick = limit ~/ 4 < const Duration(milliseconds: 50) ? const Duration(milliseconds: 50) : limit ~/ 4;
     while (!finished) {
@@ -328,7 +365,9 @@ class Downloads extends ChangeNotifier {
       // the next watchdog tick (that held slots up to 11 s per song).
       await Future.any([run, Future<void>.delayed(tick)]);
       if (finished) break;
-      if (t.holdWatchdog) {
+      if (t.holdWatchdog || t.policyHold) {
+        // Wi-Fi wait / policy pause choice hai, stall nahi:
+        // attempt burn kiye bina hold rakho.
         t.lastActivity = DateTime.now();
         continue;
       }
@@ -344,12 +383,12 @@ class Downloads extends ChangeNotifier {
   /// Web: one file at a time through the browser. A song with no direct
   /// link fails its own attempts, never the whole batch.
   Future<void> _runWeb(DlTask t, int gen) async {
-    final url = await webUrlFor?.call(t.item, settings.downloadQuality).timeout(const Duration(seconds: 20));
+    final url = await _withHeartbeat(t, gen, Future<Uri?>.sync(() => webUrlFor?.call(t.item, settings.downloadQuality)).timeout(const Duration(seconds: 20)));
     _checkAlive(t, gen);
     if (url == null) throw StateError('No download link for this song');
     _progress(t, gen, 0.1);
     final safe = '${t.item.artistLine} - ${t.item.title}'.replaceAll(RegExp(r'[\\/:*?"<>|\n\r]'), '_');
-    if (!await triggerBrowserDownload(url, '$safe.m4a')) throw StateError('Browser refused the download');
+    if (!await _withHeartbeat(t, gen, triggerBrowserDownload(url, '$safe.m4a'))) throw StateError('Browser refused the download');
     _checkAlive(t, gen);
   }
 
@@ -401,14 +440,29 @@ class Downloads extends ChangeNotifier {
         t.error = null;
         _checkAlive(t, gen);
       }
+      // 5.0.1: resolve/search bhi background competition hai —
+      // pehle sirf fetch rate-capped tha, resolve ke client/probe
+      // requests bajte gaane ke buffer se ladte the. Policy pause
+      // (buffer <60 s) ho toh resolve bhi ruke, heartbeat ke saath.
+      await BackgroundFetchBudget.waitIfPaused(
+        () => fetchToFileRateCap?.call() ?? 0,
+        cancelled: () => t.generation != gen,
+        onWait: () => _activity(t, gen),
+        onPolicyHold: (held) {
+          if (t.generation == gen) t.policyHold = held;
+        },
+      );
+      _checkAlive(t, gen);
       // M4A on every platform so tags + artwork can be written into the file.
       // 2.0.28: a hung resolve held its queue slot forever (Download all
       // stopped at 1-2 songs); it now times out and the song retries.
       // Highest quality download: Opus 256 where the platform plays it;
       // only iPhone needs MP4/AAC.
-      final s = await resolver
-          .resolve(t.item.id, settings.downloadQuality, preferMp4: defaultTargetPlatform == TargetPlatform.iOS)
-          .timeout(resolveTimeout);
+      final s = await _withHeartbeat(
+        t,
+        gen,
+        resolver.resolve(t.item.id, settings.downloadQuality, preferMp4: defaultTargetPlatform == TargetPlatform.iOS).timeout(resolveTimeout),
+      );
       _checkAlive(t, gen);
       final dir = await folder();
       _checkAlive(t, gen);
@@ -425,8 +479,22 @@ class Downloads extends ChangeNotifier {
       // clobber the retry's file.
       final tmp = File('${file.path}.$gen.part');
       partial = tmp;
-      await fetchToFile(Uri.parse(s.url), tmp, s.contentLength, s.userAgent, (p) => _progress(t, gen, p),
-          cancelled: () => t.generation != gen);
+      await fetchToFile(
+        Uri.parse(s.url),
+        tmp,
+        s.contentLength,
+        s.userAgent,
+        (p) => _progress(t, gen, p),
+        cancelled: () => t.generation != gen,
+        // 5.0.1: policy pause / throttle wait ke dauraan heartbeat +
+        // hold, per-generation — watchdog stall na maane, attempt
+        // burn na ho. Zombie generation flag nahi chhu sakti.
+        onActivity: () => _activity(t, gen),
+        onPolicyHold: (held) {
+          if (t.generation == gen) t.policyHold = held;
+        },
+      );
+      if (t.generation == gen) t.policyHold = false;
       _checkAlive(t, gen);
       await tmp.rename(file.path);
       String? coverPath;
@@ -481,6 +549,18 @@ class Downloads extends ChangeNotifier {
 
   Future<void> delete(String id) async {
     final r = library.download(id);
+    // 5.0.1: pehle cancel + slot free + pump — pehle file delete ke
+    // baad cancel hota tha aur running token attempt ke khatam
+    // hone tak (resolve timeout tak 45 s) slot roke rehta tha, queue
+    // atki rehti thi. Zombie ka whenComplete identical-token check
+    // se naye attempt ka slot nahi chheen sakta.
+    final t = tasks.remove(id);
+    if (t != null) {
+      t.generation++; // cancel a running attempt
+      t.policyHold = false;
+      _runningTokens.remove(id);
+    }
+    _pump();
     if (r != null) {
       for (final p in [r.path, r.coverPath]) {
         if (p == null) continue;
@@ -490,7 +570,6 @@ class Downloads extends ChangeNotifier {
         } catch (_) {}
       }
     }
-    tasks.remove(id)?.generation++; // cancel a running attempt
     await library.removeDownloadRecord(id);
     _persist();
     notifyListeners();
@@ -498,7 +577,9 @@ class Downloads extends ChangeNotifier {
 
   void retry(String id) {
     final t = tasks[id];
-    if (t == null) return;
+    // 5.0.1: retry sirf failed ka — running/queued par retry usi
+    // attempt ko do baar chala deta tha (token ek, runner do).
+    if (t == null || t.state != DlState.failed) return;
     t.state = DlState.queued;
     t.error = null;
     t.progress = 0;
@@ -550,15 +631,34 @@ class BackgroundFetchBudget {
   /// Cap beech mein band ho jaye (gaana ruka/local) toh turant chhodo.
   /// 4.0.3: cap -1 (paused) ho toh fetch shuru hi na ho / aage na
   /// badhe jab tak buffer theek na ho. Cancel par turant bahar.
-  static Future<void> waitIfPaused(int Function() capOf, {bool Function()? cancelled}) async {
-    while (capOf() < 0) {
-      if (cancelled?.call() ?? false) throw const _Abandoned();
-      await Future<void>.delayed(const Duration(milliseconds: 200));
+  static Future<void> waitIfPaused(int Function() capOf, {bool Function()? cancelled, void Function()? onWait, void Function(bool)? onPolicyHold}) async {
+    var held = false;
+    try {
+      while (capOf() < 0) {
+        if (!held) {
+          held = true;
+          onPolicyHold?.call(true);
+        }
+        if (cancelled?.call() ?? false) throw const _Abandoned();
+        // 5.0.1 heartbeat: policy pause stall nahi hai, watchdog ko
+        // har slice par batao ki attempt zinda hai.
+        onWait?.call();
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+      }
+    } finally {
+      if (held) onPolicyHold?.call(false);
     }
   }
 
-  static Future<void> throttle(int bytes, int Function() capOf, {bool Function()? cancelled, bool last = false}) async {
-    await waitIfPaused(capOf, cancelled: cancelled);
+  static Future<void> throttle(
+    int bytes,
+    int Function() capOf, {
+    bool Function()? cancelled,
+    bool last = false,
+    void Function()? onWait,
+    void Function(bool)? onPolicyHold,
+  }) async {
+    await waitIfPaused(capOf, cancelled: cancelled, onWait: onWait, onPolicyHold: onPolicyHold);
     final cap = capOf();
     if (cap <= 0 || bytes <= 0) return;
     final now = DateTime.now();
@@ -579,6 +679,9 @@ class BackgroundFetchBudget {
         return;
       }
       final slice = wait > const Duration(milliseconds: 200) ? const Duration(milliseconds: 200) : wait;
+      // 5.0.1 heartbeat: bada piece + chhota cap = lamba throttle
+      // wait; woh bhi policy hai, stall nahi.
+      onWait?.call();
       await Future<void>.delayed(slice);
       wait -= slice;
     }
@@ -586,8 +689,17 @@ class BackgroundFetchBudget {
 }
 
 /// Downloads [url] into [out] in 4 MB ranges (YouTube serves big files that way).
-Future<void> fetchToFile(Uri url, File out, int? total, String? ua, void Function(double) onProgress,
-    {bool Function()? cancelled, int Function()? rateCap}) async {
+Future<void> fetchToFile(
+  Uri url,
+  File out,
+  int? total,
+  String? ua,
+  void Function(double) onProgress, {
+  bool Function()? cancelled,
+  int Function()? rateCap,
+  void Function()? onActivity,
+  void Function(bool)? onPolicyHold,
+}) async {
   if (total != null && total <= 0) total = null; // unknown length, not zero
   final client = HttpClient()..connectionTimeout = const Duration(seconds: 20);
   final sink = out.openWrite();
@@ -599,6 +711,8 @@ Future<void> fetchToFile(Uri url, File out, int? total, String? ua, void Functio
       await BackgroundFetchBudget.waitIfPaused(
         () => rateCap?.call() ?? fetchToFileRateCap?.call() ?? 0,
         cancelled: cancelled,
+        onWait: onActivity,
+        onPolicyHold: onPolicyHold,
       );
       final end = total == null ? null : (got + chunk - 1).clamp(0, total - 1);
       final req = await client.getUrl(url);
@@ -633,6 +747,8 @@ Future<void> fetchToFile(Uri url, File out, int? total, String? ua, void Functio
           () => rateCap?.call() ?? fetchToFileRateCap?.call() ?? 0,
           cancelled: cancelled,
           last: total != null && got >= total,
+          onWait: onActivity,
+          onPolicyHold: onPolicyHold,
         );
       }
       await sink.flush(); // disk peeche reh jaye toh memory mein buffer na bhare
